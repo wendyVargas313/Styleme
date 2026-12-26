@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:styleme/app/app.dart';
+import 'package:styleme/app/sesion.dart';
 import 'package:styleme/services/api_service.dart';
 
 void main() {
@@ -24,6 +25,7 @@ void main() {
 
   // Inicializar el servicio API (Dio)
   ApiService().init();
+  ApiService().alExpirarSesion = sesionExpirada;
 
   runApp(const StyleMeApp());
 }

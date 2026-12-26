@@ -1,6 +1,7 @@
 // StyleMe - Controller de Autenticación (Provider)
 import 'dart:developer' as developer;
 import 'dart:io';
+import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:styleme/config/api_config.dart';
 import 'package:styleme/controllers/mixins/recarga_inteligente.dart';
@@ -37,7 +38,11 @@ class AuthController extends ChangeNotifier with RecargaInteligente {
     if (haceFaltaRecargar) await refrescarPerfil();
   }
 
-  // Verifica si hay sesión guardada al iniciar la app
+  static const _limiteValidacion = Duration(seconds: 5);
+
+  // Verifica si hay sesión guardada al iniciar la app y la valida contra el
+  // backend. Solo un 401 la descarta: sin red, con timeout o ante un 5xx se
+  // entra con los datos guardados.
   Future<void> verificarSesion() async {
     _estado = AuthEstado.cargando;
     notifyListeners();
@@ -46,7 +51,9 @@ class AuthController extends ChangeNotifier with RecargaInteligente {
       final haySession = await _storage.haySesionActiva();
       if (haySession) {
         _usuario = await _storage.getUsuario();
-        _estado = AuthEstado.autenticado;
+        _estado = await _tokenRechazado()
+            ? AuthEstado.noAutenticado
+            : AuthEstado.autenticado;
       } else {
         _estado = AuthEstado.noAutenticado;
       }
@@ -54,6 +61,18 @@ class AuthController extends ChangeNotifier with RecargaInteligente {
       _estado = AuthEstado.noAutenticado;
     }
     notifyListeners();
+  }
+
+  Future<bool> _tokenRechazado() async {
+    try {
+      _usuario = await _authService.obtenerPerfil().timeout(_limiteValidacion);
+      return false;
+    } catch (e) {
+      if (e is DioException && e.response?.statusCode == 401) return true;
+      developer.log('Sesión sin validar: ${e.runtimeType}', name: '[Auth]');
+      // El 401 pudo llegar justo en el límite y haber borrado la sesión.
+      return !await _storage.haySesionActiva();
+    }
   }
 
   // Registro de nuevo usuario
@@ -128,7 +147,7 @@ class AuthController extends ChangeNotifier with RecargaInteligente {
     }
   }
 
-  // Sube la foto de perfil y actualiza el usuario en memoria
+  // Sube la foto para Try-On (foto_perfil en el backend) y actualiza el usuario en memoria
   Future<bool> subirFotoPerfil(File foto) async {
     try {
       final url = await _authService.subirFotoPerfil(foto);
@@ -145,13 +164,6 @@ class AuthController extends ChangeNotifier with RecargaInteligente {
       notifyListeners();
       return false;
     }
-  }
-
-  // Obtiene la URL completa de la foto de perfil del usuario actual
-  String? get fotoPerfilUrlCompleta {
-    final base = _usuario?.fotoPerfilUrlCompleta(ApiConfig.baseUrl);
-    if (base == null) return null;
-    return _fotoVersion != null ? '$base?t=$_fotoVersion' : base;
   }
 
   // Sube el avatar y actualiza el usuario en memoria

@@ -13,6 +13,7 @@ from app.controllers.auth_controller import (
     subir_avatar,
     obtener_avatar,
 )
+from app.controllers.totales_controller import obtener_totales
 from app.middleware.auth_middleware import get_usuario_actual
 from app.middleware.ratelimit_middleware import limiter
 
@@ -47,6 +48,18 @@ async def perfil(
     Requiere: Authorization: Bearer JWT_TOKEN
     """
     return await obtener_perfil(usuario_actual, db)
+
+
+@router.get("/perfil/totales", status_code=status.HTTP_200_OK)
+async def totales(
+    usuario_actual=Depends(get_usuario_actual),
+    db=Depends(get_db)
+):
+    """
+    Totales del usuario sin filtros: prendas activas, outfits del historial y
+    outfits guardados.
+    """
+    return await obtener_totales(str(usuario_actual["_id"]), db)
 
 
 @router.post("/foto-perfil", status_code=status.HTTP_200_OK)

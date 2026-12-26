@@ -9,6 +9,14 @@ from app.models.outfit_model import OutfitModel
 logger = logging.getLogger(__name__)
 
 
+def filtro_historial(usuario_id: str, filtro: str = "all") -> dict:
+    """Consulta Mongo de lo que lista el historial con ese filtro."""
+    query = {"usuario_id": ObjectId(usuario_id)}
+    if filtro != "all":
+        query["feedback"] = filtro
+    return query
+
+
 async def obtener_historial(
     usuario_id: str,
     filtro: str,
@@ -28,10 +36,7 @@ async def obtener_historial(
         dict con total y lista de outfits
     """
     # Construir filtro MongoDB
-    query = {"usuario_id": ObjectId(usuario_id)}
-
-    if filtro != "all":
-        query["feedback"] = filtro
+    query = filtro_historial(usuario_id, filtro)
 
     limit = min(limit, 50)
     skip = (page - 1) * limit

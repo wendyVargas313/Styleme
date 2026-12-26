@@ -3,7 +3,6 @@
 import logging
 import os
 import threading
-from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -13,6 +12,7 @@ from app.ml.detector import DetectorPrendas
 from app.ml.color_classifier import ClasificadorColor
 from app.ml.recommender import RecomendadorOutfits
 from app.config.settings import settings
+from app.config.tiempo import ahora_utc
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ class StyleMeAgent:
             logger.info("👗 Cargando modelo recomendador...")
             self.recomendador.cargar(str(modelos_path / "modelo_recomendador_outfits.pkl"))
 
-            self.inicializado_en = datetime.utcnow()
+            self.inicializado_en = ahora_utc()
 
             logger.info("✅ StyleMe ML Agent inicializado correctamente")
             logger.info(f"   YOLO: {len(self.detector.modelo.names)} clases de prendas")

@@ -6,7 +6,6 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from datetime import datetime
 from typing import Optional, Tuple
 from PIL import Image
 from bson import ObjectId
@@ -17,6 +16,7 @@ from pymongo import ReturnDocument
 
 from app.config.database import get_db
 from app.config.settings import settings
+from app.config.tiempo import ahora_utc
 from app.models.prenda_model import PrendaModel
 from app.models.momento import (
     MOMENTOS_VALIDOS,
@@ -398,6 +398,11 @@ def _filtro_momento(momento_normalizado: str) -> dict:
     return {"$or": or_clauses}
 
 
+def filtro_prendas_activas(usuario_id: str) -> dict:
+    """Consulta Mongo de todas las prendas activas del usuario."""
+    return {"usuario_id": ObjectId(usuario_id), "activa": True}
+
+
 async def listar_prendas(
     usuario_id: str,
     tipo: str = None,
@@ -414,10 +419,7 @@ async def listar_prendas(
         dict con total, página actual y lista de prendas
     """
     # Construir filtro
-    filtro = {
-        "usuario_id": ObjectId(usuario_id),
-        "activa": True
-    }
+    filtro = filtro_prendas_activas(usuario_id)
 
     if tipo:
         filtro["tipo"] = tipo
@@ -535,7 +537,7 @@ async def editar_prenda(
         raise no_encontrada
 
     cambios["editado_por_usuario"] = True
-    cambios["editado_en"] = datetime.utcnow()
+    cambios["editado_en"] = ahora_utc()
 
     prenda = await db.prendas.find_one_and_update(
         {"_id": oid, "usuario_id": ObjectId(usuario_id), "activa": True},
@@ -566,7 +568,7 @@ async def obtener_stats(usuario_id: str, db, momento: str = None) -> dict:
     Returns:
         dict con estadísticas detalladas del armario
     """
-    filtro_base = {"usuario_id": ObjectId(usuario_id), "activa": True}
+    filtro_base = filtro_prendas_activas(usuario_id)
     if momento:
         filtro_base.update(_filtro_momento(_validar_y_normalizar_momento(momento)))
 

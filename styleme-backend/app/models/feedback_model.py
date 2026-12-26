@@ -1,6 +1,7 @@
 # StyleMe - Modelo de datos para Feedback en MongoDB
-from datetime import datetime
 from bson import ObjectId
+
+from app.config.tiempo import ahora_utc
 
 
 class FeedbackModel:
@@ -27,5 +28,5 @@ class FeedbackModel:
             "outfit_id": ObjectId(outfit_id),
             "usuario_id": ObjectId(usuario_id),
             "feedback": feedback,
-            "registrado_en": datetime.utcnow()
+            "registrado_en": ahora_utc()
         }

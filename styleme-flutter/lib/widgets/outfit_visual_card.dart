@@ -437,10 +437,11 @@ class OutfitVisualCard extends StatelessWidget {
   // ── Versión compacta para Home ───────────────────────────
   Widget _buildCompacto() {
     final score = _scorePromedio;
-    final img1 = prendaBase['imagen_url'] as String? ?? '';
-    final img2 = complementos.isNotEmpty
-        ? complementos[0]['imagen_url'] as String? ?? ''
-        : '';
+    // Hasta 4 prendas en 2 columnas: la base y sus complementos.
+    final urls = [prendaBase, ...complementos]
+        .take(4)
+        .map((p) => p['imagen_url'] as String? ?? '')
+        .toList();
 
     return Container(
       width: 156,
@@ -454,27 +455,20 @@ class OutfitVisualCard extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-            child: Row(
+            child: GridView.count(
+              shrinkWrap: true,
+              primary: false,
+              padding: EdgeInsets.zero,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 2,
+              mainAxisSpacing: 6,
+              crossAxisSpacing: 6,
               children: [
-                Expanded(
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: _buildImagen(img1),
-                    ),
+                for (final url in urls)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: _buildImagen(url),
                   ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: img2.isNotEmpty ? _buildImagen(img2) : _placeholder(),
-                    ),
-                  ),
-                ),
               ],
             ),
           ),

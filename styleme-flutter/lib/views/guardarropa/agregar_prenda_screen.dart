@@ -62,8 +62,10 @@ class _AgregarPrendaScreenState extends State<AgregarPrendaScreen> {
   Future<void> _agregarDeGaleria() async {
     final cupo = _maxFotos - _fotos.length;
     if (cupo <= 0) return;
-    final resultado = await ImageService.seleccionarVarias(max: cupo);
-    if (!mounted || resultado.archivos.isEmpty) return;
+    final resultado = await ImageService.desdeGaleria(OpcionesFoto.prenda, max: cupo);
+    if (!mounted) return;
+    if (resultado.error != null) _snack(resultado.error!, color: StyleMeTheme.error);
+    if (resultado.archivos.isEmpty) return;
     setState(() => _fotos.addAll(resultado.archivos.map(_PrendaPendiente.new)));
     if (resultado.recortadas) {
       final n = resultado.archivos.length;
@@ -75,9 +77,11 @@ class _AgregarPrendaScreenState extends State<AgregarPrendaScreen> {
 
   Future<void> _agregarDeCamara() async {
     if (_fotos.length >= _maxFotos) return;
-    final archivo = await ImageService.tomarFoto();
-    if (!mounted || archivo == null) return;
-    setState(() => _fotos.add(_PrendaPendiente(archivo)));
+    final resultado = await ImageService.desdeCamara(OpcionesFoto.prenda);
+    if (!mounted) return;
+    if (resultado.error != null) _snack(resultado.error!, color: StyleMeTheme.error);
+    if (resultado.archivos.isEmpty) return;
+    setState(() => _fotos.addAll(resultado.archivos.map(_PrendaPendiente.new)));
   }
 
   void _quitar(_PrendaPendiente foto) {

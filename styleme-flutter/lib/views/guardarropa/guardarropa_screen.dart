@@ -10,6 +10,7 @@ import 'package:styleme/config/theme.dart';
 import 'package:styleme/controllers/guardarropa_controller.dart';
 import 'package:styleme/models/prenda_model.dart';
 import 'package:styleme/views/guardarropa/detalle_prenda_screen.dart';
+import 'package:styleme/widgets/boton_agregar_prenda.dart';
 import 'package:styleme/widgets/glass_kit.dart';
 import 'package:styleme/widgets/prenda_card.dart';
 
@@ -45,11 +46,7 @@ class _GuardarropaScreenState extends State<GuardarropaScreen>
   bool _huboMultitactil = false;
   // Mientras hay 2+ dedos el scroll queda desactivado.
   bool _pinchActivo = false;
-  late final AnimationController _animZoom = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 260),
-    value: 1,
-  );
+  late final AnimationController _animZoom;
   double _escalaInicial = 1;
   Alignment _focoZoom = Alignment.center;
 
@@ -67,6 +64,12 @@ class _GuardarropaScreenState extends State<GuardarropaScreen>
   @override
   void initState() {
     super.initState();
+    // Aquí y no en el campo: con late se crearía en dispose si nunca hubo zoom.
+    _animZoom = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+      value: 1,
+    );
     _cargarColumnasGuardadas();
     WidgetsBinding.instance.addPostFrameCallback((_) => _recargarTodo());
   }
@@ -410,6 +413,7 @@ class _GuardarropaScreenState extends State<GuardarropaScreen>
                 backgroundColor: Colors.white.withValues(alpha: 0.08),
                 valueColor: const AlwaysStoppedAnimation<Color>(StyleMeTheme.error),
               ),
+            _buildAccesos(),
             // Filtros horizontales (inactivos en modo selección)
             FadeSlideIn(
               delay: const Duration(milliseconds: 60),
@@ -433,20 +437,10 @@ class _GuardarropaScreenState extends State<GuardarropaScreen>
         ),
         floatingActionButton: _modoSeleccion || _bloqueado
             ? null
-            : Container(
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: StyleMeTheme.naranjaGlow,
-                ),
-                child: FloatingActionButton(
-                  onPressed: () async {
-                    await Navigator.pushNamed(context, AppRoutes.agregarPrenda);
-                    if (mounted) _recargarTodo();
-                  },
-                  backgroundColor: StyleMeTheme.primary,
-                  elevation: 0,
-                  child: const Icon(Icons.add, color: Colors.white),
-                ),
+            : BotonAgregarPrenda(
+                alVolver: () {
+                  if (mounted) _recargarTodo();
+                },
               ),
       ),
     );
@@ -505,7 +499,57 @@ class _GuardarropaScreenState extends State<GuardarropaScreen>
     );
   }
 
+  // Accesos a Crear outfit y Try-on. En modo selección los reemplaza una ayuda
+  // de la misma altura, para que la cuadrícula no salte bajo el dedo.
+  Widget _buildAccesos() {
+    final ocultos = _modoSeleccion || _bloqueado;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+      child: SizedBox(
+        height: 40,
+        child: ocultos
+            ? Center(
+                child: Text(
+                  'Toca las prendas para marcarlas',
+                  style: GoogleFonts.poppins(color: StyleMeTheme.textSecondary, fontSize: 12),
+                ),
+              )
+            : Row(
+                children: [
+                  _acceso(Icons.auto_awesome, 'Crear outfit', AppRoutes.recomendacion),
+                  const SizedBox(width: 10),
+                  _acceso(Icons.dry_cleaning, 'Try-on', AppRoutes.tryon),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _acceso(IconData icono, String texto, String ruta) {
+    return Expanded(
+      child: OutlinedButton.icon(
+        onPressed: () => Navigator.pushNamed(context, ruta),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: StyleMeTheme.primary,
+          side: BorderSide(color: StyleMeTheme.primary.withValues(alpha: 0.5)),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          minimumSize: const Size.fromHeight(40),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        icon: Icon(icono, size: 18),
+        label: Text(
+          texto,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+  }
+
   Widget _buildFiltros(GuardarropaController ctrl) {
+    final hayFiltros =
+        ctrl.filtroTipo != null || ctrl.filtroMomento != null || ctrl.filtroColor != null;
     final tipos = ctrl.tiposConConteo;
     final tipoActivo = ctrl.filtroTipo;
     // El tipo filtrado se muestra aunque ya no le queden prendas, para poder
@@ -608,6 +652,25 @@ class _GuardarropaScreenState extends State<GuardarropaScreen>
             },
           ),
         ),
+        if (hayFiltros)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              // Quita tipo y clima a la vez.
+              onPressed: ctrl.aplicarFiltros,
+              style: TextButton.styleFrom(
+                foregroundColor: StyleMeTheme.primary,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                minimumSize: const Size(0, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: const Icon(Icons.filter_alt_off, size: 16),
+              label: Text(
+                'Limpiar filtros',
+                style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
         const SizedBox(height: 4),
       ],
     );

@@ -13,17 +13,22 @@ router = APIRouter(prefix="/invitado", tags=["Modo Invitado"])
 async def probar(
     imagenes: List[UploadFile] = File(..., description="Imágenes de prendas (máx 10)"),
     device_id: str = Form(..., description="Identificador único del dispositivo"),
+    recortes: List[UploadFile] = File([], description="Recortes PNG sin fondo (opcionales)"),
+    indices_recortes: List[int] = Form([], description="Foto a la que corresponde cada recorte"),
     momento: str = Form(MOMENTO_DEFAULT, description="Momento para el outfit: soleado/lluvioso/ambos"),
     db=Depends(get_db)
 ):
     """
     Modo invitado: prueba StyleMe sin registrarte.
     Límite: 1 uso por dispositivo cada 24 horas.
-    Las imágenes se eliminan al finalizar.
+    Las imágenes no se guardan. Cada foto se procesa por separado: las que
+    fallan vienen en fotos_fallidas con su índice y motivo.
     """
     return await probar_como_invitado(
         imagenes=imagenes,
         device_id=device_id,
         momento=momento,
-        db=db
+        db=db,
+        recortes=recortes,
+        indices_recortes=indices_recortes
     )

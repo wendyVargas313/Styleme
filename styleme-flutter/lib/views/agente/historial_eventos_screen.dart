@@ -123,7 +123,8 @@ class _HistorialEventosScreenState extends State<HistorialEventosScreen> {
             const SizedBox(height: 20),
             CustomButton(
               texto: 'Generar recomendación',
-              onPressed: () => Navigator.pushNamed(context, AppRoutes.agenteEvento),
+              // Se llega desde "Para un evento", en Crear outfit.
+              onPressed: () => Navigator.pop(context),
             ),
           ],
         ),

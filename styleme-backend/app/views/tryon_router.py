@@ -10,6 +10,7 @@ from app.schemas.virtual_tryon_schema import VirtualTryOnRequest, VirtualTryOnRe
 from app.controllers.virtual_tryon_controller import (
     generar_tryon_multipart,
     health_virtual_tryon,
+    validar_prenda_de_vestir,
 )
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,8 @@ async def tryon(
         prenda_bytes  = base64.b64decode(request_data.imagen_prenda)
     except Exception:
         raise HTTPException(status_code=400, detail="Las imágenes deben ser base64 válido")
+
+    await validar_prenda_de_vestir(prenda_bytes)
 
     logger.info(
         f"Try-on solicitado: categoria={request_data.categoria} "

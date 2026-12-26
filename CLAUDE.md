@@ -22,13 +22,16 @@ Este archivo proporciona orientación a Claude Code (claude.ai/code) al trabajar
 Servicios definidos en `docker-compose.yml`: `mongo` (imagen `mongo:8.0`, volumen `mongo-data`) y `backend` (build desde `styleme-backend/Dockerfile`, volumen `u2net-cache` para rembg). El backend y MongoDB corren en Docker. No requiere instalar Python ni MongoDB.
 
 ```bash
-docker compose build      # primera vez
+docker compose build      # primera vez, o tras cambiar main.py, requirements.txt, Dockerfile o modelos
 docker compose up -d      # levanta backend + mongo
 docker compose stop       # apagar (NUNCA "down -v": borra la base de datos)
 ```
 
 API en `http://localhost:8000` · Health: `GET /api/v1/health` · Docs: `/docs`
-MongoDB del contenedor expuesta en `localhost:27018` (mapeada al `27017` interno).
+MongoDB del contenedor expuesta en `localhost:27018` (mapeada al `27017` interno), solo desde este equipo (`127.0.0.1`).
+Zona horaria del backend: `America/Bogota` (`date.today()` y logs). Lo que se guarda en MongoDB va en UTC sin zona, siempre con `ahora_utc()` (`app/config/tiempo.py`).
+
+**Qué se recarga solo:** `styleme-backend/app/` está montado y uvicorn corre con `--reload`. `main.py`, `requirements.txt`, el `Dockerfile` y los modelos van dentro de la imagen: exigen `docker compose build backend` y `docker compose up -d`. Cambios en `docker-compose.yml` o `.env`: solo `docker compose up -d`.
 
 Los comandos manuales de abajo son la **alternativa sin Docker**.
 
@@ -93,7 +96,7 @@ flutter run -d <device_id>
 **Punto de entrada clave:** `main.py` utiliza el gestor de contexto `lifespan` de FastAPI para:
 1. Cargar 3 modelos de ML una sola vez al iniciar (patrón singleton — nunca recargar por solicitud)
 2. Conectar a MongoDB
-3. Registrar 6 routers (auth, guardarropa, recomendación, historial, invitado, virtual_tryon)
+3. Registrar 7 routers (auth, guardarropa, recomendación, historial, invitado, tryon, agente)
 
 ### Pipeline de ML
 
@@ -105,7 +108,7 @@ Tres modelos trabajan en secuencia (`ml/ml_agent.py` → `ml_agent.procesar_imag
 
 2. **Clasificación de Color KMeans** (`modelo_color.pkl`, 13 clases de color)
    - Clasifica el color dominante de la prenda detectada
-   - Funciona en la región recortada de la caja delimitadora
+   - Usa la prenda sin fondo (ML Kit del celular o rembg); si no hay, la región recortada de la caja delimitadora
    - Archivo: `ml/color_classifier.py`
 
 3. **Recomendador por Coocurrencia** (`modelo_recomendador_outfits.pkl`)
@@ -114,7 +117,7 @@ Tres modelos trabajan en secuencia (`ml/ml_agent.py` → `ml_agent.procesar_imag
 
 Todos los archivos de modelos están en la **raíz del proyecto** (un nivel arriba de `styleme-backend/`), configurado mediante `ML_MODELS_PATH` en settings.
 
-Además, `rembg` + `onnxruntime` (modelo u2net) se usan para eliminación de fondo en Virtual Try-On; en Docker el modelo u2net se cachea en el volumen `u2net-cache`.
+Además, `rembg` + `onnxruntime` (modelo u2net) se usan para quitar el fondo al agregar una prenda, cuando el celular no envía su recorte; en Docker el modelo u2net se cachea en el volumen `u2net-cache`.
 
 ### Frontend (Flutter)
 
@@ -127,7 +130,7 @@ Además, `rembg` + `onnxruntime` (modelo u2net) se usan para eliminación de fon
 - `lib/models/` — Modelos de datos Dart (coinciden con esquemas del backend)
 
 **Servicios clave:**
-- `services/http_service.dart` — Cliente DIO con inyección de token JWT
+- `services/api_service.dart` — Cliente DIO con inyección de token JWT y cierre de sesión ante un 401
 - `services/image_service.dart` — Selector de imágenes + integración de cámara
 - `services/storage_service.dart` — SharedPreferences para token JWT + datos de usuario
 
@@ -137,10 +140,11 @@ Además, `rembg` + `onnxruntime` (modelo u2net) se usan para eliminación de fon
 
 | Colección | Propósito | Campos Clave |
 |----------|----------|-------------|
-| `users` | Cuentas de usuario | `_id`, `email`, `nombre`, `password_hash`, `genero`, `created_at` |
-| `prendas` | Artículos del guardarropa (ropa) | `_id`, `user_id`, `tipo`, `color`, `momento` (temporada: campo legado, se conserva como respaldo), `imagen_url`, `confidence` |
-| `outfits` | Outfits generados | `_id`, `user_id`, `prenda_base_id`, `complementos[]`, `puntuacion`, `created_at` |
-| `historial` | Historial de outfits + retroalimentación | `_id`, `user_id`, `outfit_id`, `usado`, `feedback`, `timestamp` |
+| `usuarios` | Cuentas de usuario | `_id`, `email`, `nombre`, `password_hash`, `genero`, `activo`, `creado_en` |
+| `prendas` | Artículos del guardarropa (ropa) | `_id`, `usuario_id`, `tipo`, `color`, `momento` (temporada: campo legado, se conserva como respaldo), `imagen_url`, `confianza_yolo`, `activa` |
+| `outfits` | Outfits generados; también es el historial y guarda la retroalimentación | `_id`, `usuario_id`, `prenda_base_id`, `complementos[]`, `feedback`, `momento`, `tipo_generacion`, `generado_en` |
+| `recomendaciones_evento` | Recomendaciones del agente de eventos | `_id`, `usuario_id`, `descripcion_evento`, `lugar`, `fecha`, `clima`, `outfits[]`, `creado_en` |
+| `invitados` | Usos de la prueba gratuita | `_id`, `device_id`, `usado_en`, `expira_en`, `n_prendas` |
 
 **Flujo:** El usuario sube imagen → YOLO detecta tipo de prenda → KMeans clasifica color → se almacena en `prendas` → el recomendador crea outfits desde `prendas` del usuario
 
@@ -156,20 +160,27 @@ Todos los endpoints bajo `/api/v1/` salvo el indicado como raíz. Columna "Auth"
 | `auth_router` (`/auth`) | `POST /auth/registro` | ❌ |
 | | `POST /auth/login` | ❌ |
 | | `GET /auth/perfil` | ✅ |
-| | `POST /auth/foto-perfil` | ✅ |
+| | `GET /auth/perfil/totales` — prendas, outfits y guardados sin filtros | ✅ |
+| | `POST /auth/foto-perfil` (foto para Try-On) | ✅ |
 | | `GET /auth/foto-perfil` | ✅ |
 | | `POST /auth/foto-avatar` | ✅ |
 | | `GET /auth/foto-avatar` | ✅ |
 | `guardarropa_router` (`/guardarropa`) | `POST /guardarropa/agregar` (YOLO+KMeans) | ✅ |
 | | `GET /guardarropa/listar` | ✅ |
 | | `GET /guardarropa/stats` | ✅ |
-| | `DELETE /guardarropa/{prenda_id}` | ✅ |
+| | `PATCH /guardarropa/{prenda_id}` — corrige tipo, color o momento | ✅ |
+| | `DELETE /guardarropa/{prenda_id}` (borrado lógico: `activa=False`) | ✅ |
 | `recomendacion_router` (`/recomendar`) | `POST /recomendar/outfit` | ✅ |
 | | `GET /recomendar/diario` | ✅ |
-| | `POST /recomendar/outfits-ia` | ✅ |
+| | `POST /recomendar/outfits-ia` — `estado`: `ok`, `sin_prendas` o `ia_no_disponible` | ✅ |
 | `historial_router` (`/historial`) | `GET /historial` | ✅ |
 | | `POST /historial/feedback` | ✅ |
 | | `DELETE /historial/{outfit_id}` | ✅ |
+| `agente_router` (`/agente`, Groq) | `POST /agente/recomendar-evento` | ✅ |
+| | `GET /agente/recomendaciones` | ✅ |
+| | `GET /agente/recomendaciones/{recomendacion_id}` | ✅ |
+| | `POST /agente/recomendaciones/{recomendacion_id}/outfits/{indice}/guardar` | ✅ |
+| | `DELETE /agente/recomendaciones/{recomendacion_id}/outfits/{indice}` | ✅ |
 | `invitado_router` (`/invitado`) | `POST /invitado/probar` | ❌ |
 | `tryon_router` (`/tryon`, CatVTON) | `POST /tryon` | ✅ |
 | | `GET /tryon/health` | ❌ |
@@ -178,7 +189,7 @@ Todos los endpoints bajo `/api/v1/` salvo el indicado como raíz. Columna "Auth"
 
 Nota: `virtual_tryon_controller.py` define su propio `APIRouter(prefix="/virtual-tryon")` con `POST /generar` y `GET /health`, pero ese router nunca se monta en `main.py` — solo se reutilizan sus funciones desde `tryon_router.py`. Esas rutas `/virtual-tryon/*` no son accesibles por HTTP.
 
-**Autenticación:** Agregar encabezado `Authorization: Bearer <token>`. Los tokens vencen en 7 días. Renovar mediante re-login.
+**Autenticación:** Agregar encabezado `Authorization: Bearer <token>`. Los tokens vencen en 7 días. Renovar mediante re-login. Token ausente, vencido o inválido, y usuario borrado o inactivo: 401 (la app cierra la sesión). Base de datos caída: 503.
 <!-- AUTO:ENDPOINTS:END -->
 
 ---
@@ -194,8 +205,8 @@ Nota: `virtual_tryon_controller.py` define su propio `APIRouter(prefix="/virtual
 ### Procesamiento de Imágenes
 - Solo JPG/PNG permitidos; máximo 5MB (`MAX_IMAGE_SIZE_BYTES` en settings)
 - Umbral de confianza YOLO: 0.25 (codificado en `ml_agent.procesar_imagen()`)
-- Las imágenes se recortan a la caja delimitadora antes de la clasificación de color (mejora precisión)
-- Las imágenes subidas se almacenan en `./uploads/` y se sirven estáticamente en `/uploads/<nombre_archivo>`
+- El color se clasifica sobre la prenda sin fondo; la caja delimitadora es el respaldo
+- Las imágenes subidas se almacenan en `./uploads/` y se sirven estáticamente en `/uploads/<usuario_id>/<nombre_archivo>`
 
 ### Base de Datos y Transacciones
 - MongoDB es asincrónico (librería motor) — todas las llamadas a BD deben ser `await`
@@ -250,7 +261,7 @@ API_VERSION=v1
 ### Agregar un Nuevo Algoritmo de Recomendación
 1. Modificar `recommender.py` — la función de puntuación está en el método `recomendar()`
 2. Actual: `puntuación = 0.5×coocurrencia + 0.3×color + 0.2×momento`
-3. Re-entrenar requiere retroalimentación histórica de outfits (ya recolectada en colección `historial`)
+3. Re-entrenar requiere retroalimentación histórica de outfits (ya recolectada en el campo `feedback` de `outfits`)
 
 ### Pruebas con curl
 ```bash
@@ -262,7 +273,7 @@ curl -X POST http://localhost:8000/api/v1/auth/registro \
 # Iniciar sesión (obtener token)
 TOKEN=$(curl -s -X POST http://localhost:8000/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"prueba@ejemplo.com","password":"Test1234!"}' | jq -r '.access_token')
+  -d '{"email":"prueba@ejemplo.com","password":"Test1234!"}' | jq -r '.token')
 
 # Agregar prenda (con archivo de imagen)
 curl -X POST http://localhost:8000/api/v1/guardarropa/agregar \
@@ -276,7 +287,7 @@ curl -X POST http://localhost:8000/api/v1/guardarropa/agregar \
 ## Problemas Comunes y Soluciones
 
 1. **Los modelos no se cargan** → Verificar que `ML_MODELS_PATH` en `.env` apunte a la raíz del proyecto (no a `styleme-backend/`)
-2. **MongoDB no se ejecuta** → El servidor fallará al iniciar con error de conexión
+2. **MongoDB no se ejecuta** → El servidor arranca con una advertencia, pero todo lo que use la base falla; `health` muestra `"database": "disconnected"`
 3. **Falla la carga de imagen** → Validar tamaño de archivo (<5MB), tipo MIME (JPG/PNG) y permisos de directorio
 4. **Flutter no puede alcanzar el backend** → Verificar que la URL en `api_config.dart` coincida con tu configuración de red
 5. **Token JWT expirado** → Los usuarios deben re-iniciar sesión (actualmente no hay endpoint de renovación)
@@ -289,4 +300,4 @@ curl -X POST http://localhost:8000/api/v1/guardarropa/agregar \
 - **Documentación de API:** `http://localhost:8000/docs` (Interfaz Swagger interactiva)
 - **README.md:** Descripción general e instrucciones de instalación
 - **Modelos de ML:** Entrenados en dataset Clothing-Detection-6 (Roboflow) — ver métricas en README
-- **Compilación de Flutter:** Ver `styleme-flutter/README.md`
+- **Compilación de Flutter:** Ver la sección "Frontend (Flutter)" de `README.md`

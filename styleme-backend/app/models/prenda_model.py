@@ -1,8 +1,8 @@
 # StyleMe - Modelo de datos para Prenda en MongoDB
-from datetime import datetime
 from bson import ObjectId
 from typing import List, Optional
 
+from app.config.tiempo import ahora_utc
 from app.models.momento import momento_de_prenda
 
 
@@ -45,7 +45,7 @@ class PrendaModel:
             "notas": notas,
             "veces_usado": 0,
             "activa": True,
-            "creado_en": datetime.utcnow()
+            "creado_en": ahora_utc()
         }
 
     @staticmethod
@@ -65,5 +65,5 @@ class PrendaModel:
             "veces_usado": doc.get("veces_usado", 0),
             "activa": doc.get("activa", True),
             "editado_por_usuario": doc.get("editado_por_usuario", False),
-            "creado_en": doc.get("creado_en", datetime.utcnow()).isoformat()
+            "creado_en": doc.get("creado_en", ahora_utc()).isoformat()
         }

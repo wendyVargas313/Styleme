@@ -1,9 +1,9 @@
 # StyleMe - Controlador del Agente de Recomendación (LLM)
 import logging
-from datetime import datetime
 from bson import ObjectId
 from fastapi import HTTPException, status
 
+from app.config.tiempo import ahora_utc
 from app.models.outfit_model import OutfitModel
 from app.models.momento import momento_de_prenda, MOMENTO_DEFAULT
 from app.services import clima_service, groq_service, prompt_agente
@@ -39,7 +39,7 @@ async def _guardar_recomendacion(
             "meta": respuesta["meta"],
             "outfits_descartados": descartados,
             "activa": True,
-            "creado_en": datetime.utcnow(),
+            "creado_en": ahora_utc(),
         })
         return str(resultado.inserted_id)
     except Exception as e:
@@ -90,20 +90,35 @@ async def recomendar_para_evento(
         )},
     ]
 
-    resultado = await groq_service.completar(
-        mensajes=mensajes,
-        json_mode=True,
-        temperatura=0.5,
-        # 2048: con modelos de razonamiento (gpt-oss/qwen) los tokens de
-        # razonamiento comparten el mismo presupuesto que la respuesta final;
-        # 1024 alcanzaba justo para el JSON (~300-450 tokens para 3 outfits +
-        # notas) sin dejar margen para el razonamiento previo.
-        max_tokens=2048,
-    )
+    # Si ningún outfit pasa la validación se reintenta una sola vez. Tokens,
+    # latencia y descartados acumulan los dos intentos.
+    descartados = []
+    tokens_prompt = 0
+    latencia_ms = 0.0
+    for intento in (1, 2):
+        resultado = await groq_service.completar(
+            mensajes=mensajes,
+            json_mode=True,
+            temperatura=0.5,
+            # 2048: con modelos de razonamiento (gpt-oss/qwen) los tokens de
+            # razonamiento comparten el mismo presupuesto que la respuesta final;
+            # 1024 alcanzaba justo para el JSON (~300-450 tokens para 3 outfits +
+            # notas) sin dejar margen para el razonamiento previo.
+            max_tokens=2048,
+        )
+        tokens_prompt += resultado["tokens_prompt"]
+        latencia_ms += resultado["latencia_ms"]
 
-    outfits_validos, descartados = prompt_agente.validar_outfits(
-        resultado["contenido_json"], len(prendas_filtradas)
-    )
+        outfits_validos, rechazados = prompt_agente.validar_outfits(
+            resultado["contenido_json"], prendas_filtradas
+        )
+        descartados += rechazados
+        if outfits_validos:
+            break
+        logger.warning(
+            f"Intento {intento}: ningún outfit válido "
+            f"({[d['motivo'] for d in rechazados]})"
+        )
 
     if not outfits_validos:
         raise HTTPException(
@@ -141,8 +156,8 @@ async def recomendar_para_evento(
             "prendas_totales": len(prendas),
             "outfits_descartados": len(descartados),
             "modelo": resultado["modelo"],
-            "tokens_prompt": resultado["tokens_prompt"],
-            "latencia_ms": resultado["latencia_ms"],
+            "tokens_prompt": tokens_prompt,
+            "latencia_ms": round(latencia_ms, 2),
         },
     }
 
@@ -206,7 +221,7 @@ async def listar_recomendaciones(
             "descripcion_evento": doc.get("descripcion_evento", ""),
             "lugar": doc.get("lugar", ""),
             "fecha": doc.get("fecha", ""),
-            "creado_en": doc.get("creado_en", datetime.utcnow()).isoformat(),
+            "creado_en": doc.get("creado_en", ahora_utc()).isoformat(),
             "total_outfits": doc.get("total_outfits", 0),
         }
         for doc in docs

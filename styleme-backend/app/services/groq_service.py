@@ -14,11 +14,9 @@ from groq import (
     AuthenticationError,
     BadRequestError,
     GroqError,
-    InternalServerError,
     NotFoundError,
     PermissionDeniedError,
     RateLimitError,
-    UnprocessableEntityError,
 )
 
 from app.config.settings import settings
@@ -26,6 +24,19 @@ from app.config.settings import settings
 logger = logging.getLogger(__name__)
 
 _client: AsyncGroq | None = None
+
+_IA_NO_DISPONIBLE = "El servicio de IA no está disponible en este momento. Intenta más tarde."
+_IA_RESPUESTA_INVALIDA = "El servicio de IA devolvió una respuesta inválida. Intenta de nuevo."
+
+
+def _fallo(modelo: str, error: str, status_code: int, detail: str, http="-") -> HTTPException:
+    """
+    Registra el fallo (proveedor, tipo de error y código HTTP) y arma la
+    HTTPException con un mensaje genérico. El texto de las excepciones del SDK
+    no se usa: trae el cuerpo de la respuesta de Groq.
+    """
+    logger.warning(f"IA: proveedor=Groq modelo={modelo} error={error} http={http}")
+    return HTTPException(status_code=status_code, detail=detail)
 
 
 class _ModeloNoDisponible(Exception):
@@ -42,9 +53,9 @@ def _get_client() -> AsyncGroq:
         return _client
 
     if not settings.GROQ_API_KEY:
-        raise HTTPException(status_code=500, detail="Falta configurar GROQ_API_KEY")
+        raise _fallo("-", "falta configurar GROQ_API_KEY", 500, _IA_NO_DISPONIBLE)
     if not settings.GROQ_MODEL:
-        raise HTTPException(status_code=500, detail="Falta configurar GROQ_MODEL")
+        raise _fallo("-", "falta configurar GROQ_MODEL", 500, _IA_NO_DISPONIBLE)
 
     # max_retries=0: este endpoint es sincrono con el usuario esperando; el
     # reintento automatico del SDK espera el retry-after dentro de la misma
@@ -124,37 +135,38 @@ async def _intentar(
             retry_after = e.response.headers.get("retry-after")
         except Exception:
             pass
-        detail = "Límite de tasa excedido en Groq"
+        detail = "Se alcanzó el límite de peticiones al servicio de IA"
         if retry_after:
             detail += f" (retry-after: {retry_after})"
-        raise HTTPException(status_code=429, detail=detail)
-    except AuthenticationError:
-        raise HTTPException(status_code=500, detail="Fallo de autenticación con Groq: revisar configuración de GROQ_API_KEY")
-    except PermissionDeniedError:
-        raise HTTPException(status_code=500, detail="Groq denegó el permiso para esta operación")
+        raise _fallo(modelo, type(e).__name__, 429, detail, e.status_code) from None
+    except (AuthenticationError, PermissionDeniedError) as e:
+        raise _fallo(modelo, type(e).__name__, 500, _IA_NO_DISPONIBLE, e.status_code) from None
     except BadRequestError as e:
         # Algunos modelos retirados responden 400 con code="model_decommissioned"
         # en vez de 404 — se trata igual que NotFoundError (reintentable).
         if _codigo_error_groq(e) == "model_decommissioned":
             raise _ModeloNoDisponible(e) from e
-        raise HTTPException(status_code=502, detail=f"Solicitud inválida a Groq: {e}")
-    except UnprocessableEntityError as e:
-        raise HTTPException(status_code=502, detail=f"Groq no pudo procesar la solicitud: {e}")
-    except InternalServerError as e:
-        raise HTTPException(status_code=502, detail=f"Error interno de Groq: {e}")
-    except APITimeoutError:
-        raise HTTPException(status_code=504, detail="Tiempo de espera agotado al llamar a Groq")
+        raise _fallo(modelo, type(e).__name__, 502, _IA_NO_DISPONIBLE, e.status_code) from None
+    except APITimeoutError as e:
+        raise _fallo(
+            modelo, type(e).__name__, 504,
+            "El servicio de IA tardó demasiado en responder. Intenta de nuevo.",
+        ) from None
     except APIConnectionError as e:
-        raise HTTPException(status_code=503, detail=f"No se pudo conectar con Groq: {e}")
+        raise _fallo(
+            modelo, type(e).__name__, 503,
+            "No se pudo conectar con el servicio de IA. Intenta más tarde.",
+        ) from None
     except APIStatusError as e:
-        raise HTTPException(status_code=502, detail=f"Error de Groq: {e}")
+        raise _fallo(modelo, type(e).__name__, 502, _IA_NO_DISPONIBLE, e.status_code) from None
     except GroqError as e:
-        raise HTTPException(status_code=500, detail=f"Error inesperado del SDK de Groq: {e}")
+        raise _fallo(modelo, type(e).__name__, 500, _IA_NO_DISPONIBLE) from None
 
     latencia_ms = round((time.perf_counter() - inicio) * 1000, 2)
 
-    if not respuesta.choices:
-        raise HTTPException(status_code=502, detail="Groq devolvió una respuesta sin choices")
+    # Si el cuerpo no es JSON, el SDK devuelve el texto crudo (sin .choices)
+    if not getattr(respuesta, "choices", None):
+        raise _fallo(modelo, "respuesta sin choices", 502, _IA_RESPUESTA_INVALIDA, 200)
 
     eleccion = respuesta.choices[0]
     # Se toma solo message.content: el campo message.reasoning (razonamiento
@@ -167,23 +179,17 @@ async def _intentar(
         # Vacío es un error claro y distinto de "JSON inválido": típicamente
         # significa que el presupuesto de tokens se agotó en razonamiento
         # antes de emitir la respuesta.
-        raise HTTPException(
-            status_code=502,
-            detail=f"Groq ({modelo}) devolvió una respuesta vacía en message.content",
-        )
+        raise _fallo(modelo, "message.content vacío", 502, _IA_RESPUESTA_INVALIDA, 200)
 
     if json_mode and finish_reason == "length":
-        raise HTTPException(
-            status_code=502,
-            detail="La respuesta JSON de Groq quedó truncada por agotar max_tokens",
-        )
+        raise _fallo(modelo, "JSON truncado por agotar max_tokens", 502, _IA_RESPUESTA_INVALIDA, 200)
 
     contenido_json = None
     if json_mode:
         try:
             contenido_json = json.loads(contenido)
         except json.JSONDecodeError as e:
-            raise HTTPException(status_code=502, detail=f"Groq devolvió JSON inválido: {e}")
+            raise _fallo(modelo, type(e).__name__, 502, _IA_RESPUESTA_INVALIDA, 200) from None
 
     tokens_prompt = respuesta.usage.prompt_tokens if respuesta.usage is not None else 0
     tokens_respuesta = respuesta.usage.completion_tokens if respuesta.usage is not None else 0
@@ -251,7 +257,7 @@ async def completar(
     except _ModeloNoDisponible as e:
         logger.warning(
             f"Groq: el modelo configurado '{settings.GROQ_MODEL}' no está disponible "
-            f"({e.causa.__class__.__name__}: {e.causa}); reintentando una vez con "
+            f"({e.causa.__class__.__name__}); reintentando una vez con "
             f"el respaldo '{settings.GROQ_MODEL_FALLBACK}'"
         )
         try:
@@ -259,11 +265,10 @@ async def completar(
                 client, settings.GROQ_MODEL_FALLBACK, mensajes, json_mode, temperatura, max_tokens
             )
         except _ModeloNoDisponible as e2:
-            raise HTTPException(
-                status_code=500,
-                detail=(
-                    f"Groq no encontró ni el modelo configurado ('{settings.GROQ_MODEL}') "
-                    f"ni el de respaldo ('{settings.GROQ_MODEL_FALLBACK}'); revisar "
-                    f"GROQ_MODEL/GROQ_MODEL_FALLBACK, es posible que ambos hayan sido retirados"
-                ),
-            ) from e2.causa
+            # Es posible que ambos modelos hayan sido retirados: revisar
+            # GROQ_MODEL/GROQ_MODEL_FALLBACK
+            raise _fallo(
+                f"{settings.GROQ_MODEL} y {settings.GROQ_MODEL_FALLBACK}",
+                type(e2.causa).__name__, 500, _IA_NO_DISPONIBLE,
+                getattr(e2.causa, "status_code", "-"),
+            ) from None

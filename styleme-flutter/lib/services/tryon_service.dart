@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:styleme/config/api_config.dart';
+import 'package:styleme/services/api_service.dart';
 import 'package:styleme/services/image_service.dart';
-import 'package:styleme/services/storage_service.dart';
 
 class TryonService {
   late final Dio _dio;
@@ -16,15 +16,7 @@ class TryonService {
       headers: {'Content-Type': 'application/json'},
     ));
 
-    _dio.interceptors.add(InterceptorsWrapper(
-      onRequest: (options, handler) async {
-        final token = await StorageService().getToken();
-        if (token != null && token.isNotEmpty) {
-          options.headers['Authorization'] = 'Bearer $token';
-        }
-        return handler.next(options);
-      },
-    ));
+    _dio.interceptors.add(ApiService().interceptorSesion());
   }
 
   // Convierte imágenes a base64 y las envía como JSON

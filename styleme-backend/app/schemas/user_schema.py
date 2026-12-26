@@ -1,5 +1,5 @@
 # StyleMe - Schemas Pydantic para Usuario
-from pydantic import BaseModel, EmailStr, Field, validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional
 import re
 
@@ -11,14 +11,16 @@ class RegistroRequest(BaseModel):
     password: str = Field(..., min_length=8, description="Contraseña (mínimo 8 caracteres)")
     genero: Optional[str] = Field("otro", description="Género: masculino/femenino/otro")
 
-    @validator("genero")
+    @field_validator("genero")
+    @classmethod
     def validar_genero(cls, v):
         opciones = ["masculino", "femenino", "otro"]
         if v not in opciones:
             raise ValueError(f"Género debe ser uno de: {opciones}")
         return v
 
-    @validator("password")
+    @field_validator("password")
+    @classmethod
     def validar_password(cls, v):
         if len(v) < 8:
             raise ValueError("La contraseña debe tener al menos 8 caracteres")

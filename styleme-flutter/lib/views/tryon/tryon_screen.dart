@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:styleme/config/theme.dart';
+import 'package:styleme/controllers/auth_controller.dart';
+import 'package:styleme/controllers/recomendacion_controller.dart';
 import 'package:styleme/controllers/tryon_controller.dart';
+import 'package:styleme/services/image_service.dart';
 
 class TryonScreen extends StatefulWidget {
   const TryonScreen({super.key});
@@ -99,18 +101,32 @@ class _TryonView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _label('1. Sube tu foto'),
+          _label('1. Tu foto para Try-On'),
           const SizedBox(height: 10),
           _selectorImagen(
             context,
             imagen: ctrl.imagenPersona,
             placeholder: 'Tu foto de cuerpo completo',
             icono: Icons.person_outline,
-            onTap: () => _seleccionarImagen(context, esPersona: true),
-            cargando: ctrl.cargandoFotoGuardada,
+            onTap: () => _cambiarFotoPersona(context),
+            cargando: ctrl.cargandoFoto,
+            ajuste: BoxFit.contain, // de cuerpo completo: sin recortar
             subtituloExtra:
-                ctrl.usandoFotoGuardada ? 'Tu foto guardada · toca para cambiar' : null,
+                ctrl.usandoFotoGuardada ? 'Tu foto guardada' : 'Solo para esta prueba',
           ),
+          if (ctrl.imagenPersona != null) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: ctrl.cargandoFoto || ctrl.estado == TryonEstado.procesando
+                    ? null
+                    : () => _cambiarFotoPersona(context),
+                icon: const Icon(Icons.edit, size: 16),
+                label: Text('Cambiar foto', style: GoogleFonts.poppins(fontSize: 13)),
+              ),
+            ),
+          ],
           const SizedBox(height: 20),
           _label('2. Sube la prenda'),
           const SizedBox(height: 10),
@@ -119,7 +135,7 @@ class _TryonView extends StatelessWidget {
             imagen: ctrl.imagenPrenda,
             placeholder: 'Foto de la prenda',
             icono: Icons.checkroom_outlined,
-            onTap: () => _seleccionarImagen(context, esPersona: false),
+            onTap: () => _elegirPrenda(context),
           ),
           const SizedBox(height: 24),
           _label('3. Tipo de prenda'),
@@ -157,6 +173,7 @@ class _TryonView extends StatelessWidget {
     required VoidCallback onTap,
     bool cargando = false,
     String? subtituloExtra,
+    BoxFit ajuste = BoxFit.cover,
   }) {
     return GestureDetector(
       onTap: cargando ? null : onTap,
@@ -183,7 +200,7 @@ class _TryonView extends StatelessWidget {
                     children: [
                       ClipRRect(
                         borderRadius: BorderRadius.circular(14),
-                        child: Image.file(imagen, fit: BoxFit.cover),
+                        child: Image.file(imagen, fit: ajuste),
                       ),
                       if (subtituloExtra != null)
                         Positioned(
@@ -430,61 +447,78 @@ class _TryonView extends StatelessWidget {
     );
   }
 
-  Future<void> _seleccionarImagen(
-    BuildContext context, {
-    required bool esPersona,
-  }) async {
-    final ctrl = context.read<TryonController>();
-    final picker = ImagePicker();
+  Future<File?> _elegirFoto(BuildContext context, OpcionesFoto opciones) async {
+    final resultado = await ImageService.preguntarYElegir(context, opciones);
+    if (!context.mounted) return null;
+    if (resultado.error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(resultado.error!),
+        backgroundColor: StyleMeTheme.error,
+      ));
+    }
+    return resultado.archivos.firstOrNull;
+  }
 
-    final opcion = await showModalBottomSheet<ImageSource>(
+  Future<void> _elegirPrenda(BuildContext context) async {
+    final ctrl = context.read<TryonController>();
+    final foto = await _elegirFoto(context, const OpcionesFoto(calidad: 85));
+    if (foto != null) ctrl.setImagenPrenda(foto);
+  }
+
+  Future<void> _cambiarFotoPersona(BuildContext context) async {
+    final ctrl = context.read<TryonController>();
+    final auth = context.read<AuthController>();
+    final recomendaciones = context.read<RecomendacionController>();
+    // El backend la reduce a 1024 px; así no supera los 5 MB permitidos.
+    final foto = await _elegirFoto(
+      context,
+      const OpcionesFoto(calidad: 90, ladoMaximo: 2048),
+    );
+    if (foto == null || !context.mounted) return;
+
+    final guardada = await ctrl.cambiarFotoGuardada(foto, auth.subirFotoPerfil);
+    // Inicio estaba pidiendo la foto: ya puede generar el look.
+    if (guardada && recomendaciones.sinFotoPerfil) recomendaciones.cargarOutfitsIA();
+    if (!context.mounted) return;
+
+    if (guardada) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Foto para Try-On guardada'),
+        backgroundColor: StyleMeTheme.success,
+      ));
+      return;
+    }
+    final usarla = await showDialog<bool>(
       context: context,
-      backgroundColor: StyleMeTheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 36,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: StyleMeTheme.textSecondary.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.camera_alt, color: StyleMeTheme.primary),
-                title: Text('Cámara',
-                    style: GoogleFonts.poppins(color: StyleMeTheme.textPrimary)),
-                onTap: () => Navigator.pop(context, ImageSource.camera),
-              ),
-              ListTile(
-                leading: const Icon(Icons.photo_library, color: StyleMeTheme.primary),
-                title: Text('Galería',
-                    style: GoogleFonts.poppins(color: StyleMeTheme.textPrimary)),
-                onTap: () => Navigator.pop(context, ImageSource.gallery),
-              ),
-            ],
+      builder: (ctx) => AlertDialog(
+        backgroundColor: StyleMeTheme.surface,
+        title: Text(
+          'No se pudo guardar tu foto',
+          style: GoogleFonts.poppins(
+            color: StyleMeTheme.textPrimary,
+            fontWeight: FontWeight.bold,
+            fontSize: 17,
           ),
         ),
+        content: Text(
+          'Puedes usarla solo en esta prueba e intentar guardarla más tarde.',
+          style: GoogleFonts.poppins(color: StyleMeTheme.textSecondary, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancelar',
+                style: GoogleFonts.poppins(color: StyleMeTheme.textSecondary)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('Usar solo esta vez',
+                style: GoogleFonts.poppins(
+                    color: StyleMeTheme.primary, fontWeight: FontWeight.w600)),
+          ),
+        ],
       ),
     );
-
-    if (opcion == null) return;
-    final xfile = await picker.pickImage(source: opcion, imageQuality: 85);
-    if (xfile == null) return;
-
-    final file = File(xfile.path);
-    if (esPersona) {
-      ctrl.setImagenPersona(file);
-    } else {
-      ctrl.setImagenPrenda(file);
-    }
+    if (usarla == true) ctrl.setImagenPersona(foto);
   }
 }

@@ -11,6 +11,11 @@ enum HistorialEstado { inicial, cargando, listo, error }
 class AgenteEventoController extends ChangeNotifier {
   final ApiService _api = ApiService();
 
+  // Se llama cuando cambia la cantidad de prendas, outfits o guardados.
+  final VoidCallback alCambiarTotales;
+
+  AgenteEventoController({required this.alCambiarTotales});
+
   AgenteEventoEstado _estado = AgenteEventoEstado.inicial;
   RecomendacionEvento? _recomendacion;
   String? _mensajeError;
@@ -122,6 +127,7 @@ class AgenteEventoController extends ChangeNotifier {
     _mensajeErrorAccion = null;
     try {
       final response = await _api.post(ApiConfig.agenteGuardarOutfit(recomendacionId, indice));
+      alCambiarTotales();
       final data = response.data as Map<String, dynamic>;
       final outfitGuardadoId = data['outfit_guardado_id'] as String?;
 
@@ -201,7 +207,9 @@ class AgenteEventoController extends ChangeNotifier {
         return 'El servicio de IA devolvió una respuesta inválida. Intenta de nuevo.';
       }
       if (statusCode == 503) {
-        return 'No se pudo conectar con el servicio de IA. Intenta más tarde.';
+        // Puede venir del clima o de la IA: el backend dice cuál.
+        return _detalleLegible(e) ??
+            'No se pudo conectar con el servicio de IA. Intenta más tarde.';
       }
       if (statusCode == 504) {
         return 'El servicio de IA tardó demasiado en responder. Intenta de nuevo.';

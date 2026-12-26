@@ -1,9 +1,8 @@
-// StyleMe - Pantalla de Recomendación de Outfits para Eventos (banco de pruebas)
+// StyleMe - Opción "Para un evento" de Crear outfit
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:styleme/app/routes.dart';
 import 'package:styleme/config/theme.dart';
 import 'package:styleme/controllers/agente_evento_controller.dart';
 import 'package:styleme/models/recomendacion_evento_model.dart';
@@ -11,14 +10,14 @@ import 'package:styleme/widgets/custom_button.dart';
 import 'package:styleme/widgets/loading_widget.dart';
 import 'package:styleme/widgets/recomendacion_evento_view.dart';
 
-class AgenteEventoScreen extends StatefulWidget {
-  const AgenteEventoScreen({super.key});
+class AgenteEventoView extends StatefulWidget {
+  const AgenteEventoView({super.key});
 
   @override
-  State<AgenteEventoScreen> createState() => _AgenteEventoScreenState();
+  State<AgenteEventoView> createState() => _AgenteEventoViewState();
 }
 
-class _AgenteEventoScreenState extends State<AgenteEventoScreen> {
+class _AgenteEventoViewState extends State<AgenteEventoView> {
   final _descripcionCtrl = TextEditingController();
   final _lugarCtrl = TextEditingController();
   DateTime? _fechaSeleccionada;
@@ -60,32 +59,11 @@ class _AgenteEventoScreenState extends State<AgenteEventoScreen> {
   Widget build(BuildContext context) {
     final ctrl = context.watch<AgenteEventoController>();
 
-    return Scaffold(
-      backgroundColor: StyleMeTheme.background,
-      appBar: AppBar(
-        backgroundColor: StyleMeTheme.surface,
-        elevation: 0,
-        title: Text(
-          'Recomendación para evento',
-          style: GoogleFonts.poppins(
-            color: StyleMeTheme.textPrimary,
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.history, color: StyleMeTheme.textPrimary),
-            tooltip: 'Mis recomendaciones',
-            onPressed: () => Navigator.pushNamed(context, AppRoutes.historialEventos),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: _buildContenido(ctrl),
-        ),
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: _buildContenido(ctrl),
       ),
     );
   }
@@ -111,7 +89,8 @@ class _AgenteEventoScreenState extends State<AgenteEventoScreen> {
             const SizedBox(height: 20),
             CustomButton(
               texto: 'Reintentar',
-              onPressed: _generar,
+              // Al volver a entrar el error sigue, pero el formulario está vacío.
+              onPressed: _formularioValido ? _generar : ctrl.limpiar,
             ),
           ],
         ),

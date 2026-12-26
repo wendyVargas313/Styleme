@@ -12,12 +12,18 @@ class ApiConfig {
   // Timeouts
   static const int connectTimeout = 30000;  // 30 segundos
   static const int receiveTimeout = 60000;  // 60 segundos (ML puede tardar)
+  // Mayor que el máximo del backend para /outfits-ia (5 s + 150 s, ver
+  // LIMITE_TOTAL_IA en recomendacion_controller.py)
+  static const int outfitsIATimeout = 170000;
+  // Prueba gratuita: el backend tarda unos 6 s con 10 fotos
+  static const int invitadoTimeout = 45000;
   static const int tryonTimeout   = 180000; // 3 minutos (CatVTON inference)
 
   // Endpoints de Auth
   static const String registro      = '$apiPrefix/auth/registro';
   static const String login         = '$apiPrefix/auth/login';
   static const String perfil        = '$apiPrefix/auth/perfil';
+  static const String totales       = '$apiPrefix/auth/perfil/totales';
   static const String fotoPerfil    = '$apiPrefix/auth/foto-perfil';
   static const String fotoAvatar    = '$apiPrefix/auth/foto-avatar';
 

@@ -31,6 +31,8 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S"
 )
+# httpx registra en INFO la URL completa, y la de OpenWeather lleva la API key
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("styleme")
 
 

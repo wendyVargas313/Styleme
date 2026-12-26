@@ -4,7 +4,7 @@
 import asyncio
 import logging
 import unicodedata
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 from fastapi import HTTPException
@@ -14,6 +14,8 @@ from app.config.settings import settings
 logger = logging.getLogger(__name__)
 
 _TIMEOUT = 10.0
+
+_CLIMA_NO_DISPONIBLE = "No pudimos consultar el clima en este momento. Intenta de nuevo en unos minutos."
 
 # Caché local de ciudades colombianas frecuentes: nombre_normalizado -> (lat, lon, nombre_canonico)
 _CIUDADES_COLOMBIA = {
@@ -81,6 +83,23 @@ def _parsear_fecha(fecha: str) -> date:
         raise HTTPException(status_code=400, detail=f"Fecha inválida: '{fecha}'. Formato esperado YYYY-MM-DD")
 
 
+async def _consultar(client: httpx.AsyncClient, proveedor: str, url: str, params: dict) -> dict:
+    """
+    GET que devuelve el JSON del proveedor, o lanza un 503 genérico.
+
+    El texto de las excepciones de httpx incluye la URL, y la de OpenWeather
+    lleva la API key: nunca debe llegar a la respuesta ni a los logs.
+    """
+    try:
+        resp = await client.get(url, params=params)
+        resp.raise_for_status()
+        return resp.json()
+    except (httpx.HTTPError, ValueError) as e:  # ValueError: cuerpo que no es JSON
+        codigo = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else "-"
+        logger.warning(f"Clima: proveedor={proveedor} error={type(e).__name__} http={codigo}")
+    raise HTTPException(status_code=503, detail=_CLIMA_NO_DISPONIBLE)
+
+
 async def _resolver_coordenadas(lugar: str) -> tuple[float, float, str]:
     """Resuelve lat/lon y nombre canónico: caché local primero, luego geocoding de Open-Meteo."""
     clave = _normalizar_texto(lugar)
@@ -88,16 +107,13 @@ async def _resolver_coordenadas(lugar: str) -> tuple[float, float, str]:
         lat, lon, nombre = _CIUDADES_COLOMBIA[clave]
         return lat, lon, nombre
 
-    try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(
-                "https://geocoding-api.open-meteo.com/v1/search",
-                params={"name": lugar, "count": 10, "language": "es", "format": "json"},
-            )
-            resp.raise_for_status()
-            data = resp.json()
-    except httpx.HTTPError as e:
-        raise HTTPException(status_code=503, detail=f"Servicio de clima no disponible: {e}")
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        data = await _consultar(
+            client,
+            "Open-Meteo Geocoding",
+            "https://geocoding-api.open-meteo.com/v1/search",
+            {"name": lugar, "count": 10, "language": "es", "format": "json"},
+        )
 
     resultados = data.get("results") or []
     if not resultados:
@@ -113,27 +129,30 @@ async def _resolver_coordenadas(lugar: str) -> tuple[float, float, str]:
 async def _clima_pronostico_openweather(lat: float, lon: float, fecha_objetivo: date) -> dict:
     """Rama 0-5 días: OpenWeather forecast de 3h, filtrado y agregado al día objetivo."""
     if not settings.OPENWEATHER_API_KEY:
-        raise HTTPException(status_code=503, detail="Servicio de clima no disponible: falta OPENWEATHER_API_KEY")
+        logger.error("Clima: proveedor=OpenWeather error=falta configurar la API key http=-")
+        raise HTTPException(status_code=503, detail=_CLIMA_NO_DISPONIBLE)
 
-    try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(
-                "https://api.openweathermap.org/data/2.5/forecast",
-                params={
-                    "lat": lat,
-                    "lon": lon,
-                    "appid": settings.OPENWEATHER_API_KEY,
-                    "units": "metric",
-                    "lang": "es",
-                },
-            )
-            resp.raise_for_status()
-            data = resp.json()
-    except httpx.HTTPError as e:
-        raise HTTPException(status_code=503, detail=f"Servicio de clima no disponible: {e}")
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        data = await _consultar(
+            client,
+            "OpenWeather",
+            "https://api.openweathermap.org/data/2.5/forecast",
+            {
+                "lat": lat,
+                "lon": lon,
+                "appid": settings.OPENWEATHER_API_KEY,
+                "units": "metric",
+                "lang": "es",
+            },
+        )
 
-    fecha_str = fecha_objetivo.isoformat()
-    bloques = [b for b in data.get("list", []) if b.get("dt_txt", "").startswith(fecha_str)]
+    # Los bloques vienen en UTC: se pasan a la hora local del lugar para
+    # quedarse con los del día del evento.
+    desfase = data.get("city", {}).get("timezone", 0)
+    bloques = [
+        b for b in data.get("list", [])
+        if datetime.fromtimestamp(b["dt"] + desfase, timezone.utc).date() == fecha_objetivo
+    ]
 
     if not bloques:
         raise HTTPException(
@@ -172,26 +191,23 @@ async def _clima_pronostico_extendido(lat: float, lon: float, fecha_objetivo: da
     """Rama 6-10 días: Open-Meteo Forecast (daily incluye relative_humidity_2m_mean)."""
     fecha_str = fecha_objetivo.isoformat()
 
-    try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(
-                "https://api.open-meteo.com/v1/forecast",
-                params={
-                    "latitude": lat,
-                    "longitude": lon,
-                    "daily": (
-                        "temperature_2m_max,temperature_2m_min,precipitation_sum,"
-                        "precipitation_probability_max,weather_code,relative_humidity_2m_mean"
-                    ),
-                    "timezone": "auto",
-                    "start_date": fecha_str,
-                    "end_date": fecha_str,
-                },
-            )
-            resp.raise_for_status()
-            data = resp.json()
-    except httpx.HTTPError as e:
-        raise HTTPException(status_code=503, detail=f"Servicio de clima no disponible: {e}")
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        data = await _consultar(
+            client,
+            "Open-Meteo Forecast",
+            "https://api.open-meteo.com/v1/forecast",
+            {
+                "latitude": lat,
+                "longitude": lon,
+                "daily": (
+                    "temperature_2m_max,temperature_2m_min,precipitation_sum,"
+                    "precipitation_probability_max,weather_code,relative_humidity_2m_mean"
+                ),
+                "timezone": "auto",
+                "start_date": fecha_str,
+                "end_date": fecha_str,
+            },
+        )
 
     diario = data.get("daily", {})
     if not diario.get("time"):
@@ -223,25 +239,22 @@ async def _clima_pronostico_extendido(lat: float, lon: float, fecha_objetivo: da
 
 async def _climatologia_una_ventana(client: httpx.AsyncClient, lat: float, lon: float, inicio: date, fin: date) -> list[dict]:
     """Consulta el Archive de Open-Meteo para una ventana de fechas de un año específico."""
-    try:
-        resp = await client.get(
-            "https://archive-api.open-meteo.com/v1/archive",
-            params={
-                "latitude": lat,
-                "longitude": lon,
-                "start_date": inicio.isoformat(),
-                "end_date": fin.isoformat(),
-                "daily": (
-                    "temperature_2m_max,temperature_2m_min,"
-                    "relative_humidity_2m_mean,precipitation_sum"
-                ),
-                "timezone": "auto",
-            },
-        )
-        resp.raise_for_status()
-        data = resp.json()
-    except httpx.HTTPError as e:
-        raise HTTPException(status_code=503, detail=f"Servicio de clima no disponible: {e}")
+    data = await _consultar(
+        client,
+        "Open-Meteo Archive",
+        "https://archive-api.open-meteo.com/v1/archive",
+        {
+            "latitude": lat,
+            "longitude": lon,
+            "start_date": inicio.isoformat(),
+            "end_date": fin.isoformat(),
+            "daily": (
+                "temperature_2m_max,temperature_2m_min,"
+                "relative_humidity_2m_mean,precipitation_sum"
+            ),
+            "timezone": "auto",
+        },
+    )
 
     diario = data.get("daily", {})
     dias = []

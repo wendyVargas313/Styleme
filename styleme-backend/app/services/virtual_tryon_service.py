@@ -1,5 +1,6 @@
 # app/services/virtual_tryon_service.py
 
+import asyncio
 import base64
 import io
 import logging
@@ -40,6 +41,25 @@ class VirtualTryOnService:
             raise ValueError(
                 "No se encontró la variable de entorno CATVTON_TRYON_URL"
             )
+
+    async def esta_disponible(self, limite: float) -> bool:
+        """True si el /health del Colab responde 200 antes de `limite` segundos."""
+        base = self.tryon_url.rstrip("/").removesuffix("/tryon")
+        try:
+            async with asyncio.timeout(limite):
+                async with httpx.AsyncClient(timeout=limite) as client:
+                    response = await client.get(
+                        f"{base}/health",
+                        headers={"ngrok-skip-browser-warning": "true"},
+                    )
+        except (httpx.HTTPError, httpx.InvalidURL, TimeoutError) as e:
+            logger.warning(f"CatVTON no disponible: {type(e).__name__}")
+            return False
+
+        if response.status_code != 200:
+            logger.warning(f"CatVTON no disponible: http={response.status_code}")
+            return False
+        return True
 
     async def _descargar_imagen_gridfs(self, file_id: str) -> bytes:
         """

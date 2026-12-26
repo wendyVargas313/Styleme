@@ -2,7 +2,6 @@
 import io
 import logging
 import uuid
-from datetime import datetime
 from pathlib import Path
 from bson import ObjectId
 from fastapi import HTTPException, status
@@ -10,6 +9,7 @@ from passlib.context import CryptContext
 from PIL import Image
 
 from app.config.settings import settings
+from app.config.tiempo import ahora_utc
 from app.models.user_model import UserModel
 from app.schemas.user_schema import RegistroRequest, LoginRequest
 from app.middleware.auth_middleware import crear_token
@@ -113,7 +113,7 @@ async def login_usuario(datos: LoginRequest, db) -> dict:
     # Actualizar último acceso
     await db.usuarios.update_one(
         {"_id": usuario["_id"]},
-        {"$set": {"ultimo_acceso": datetime.utcnow()}}
+        {"$set": {"ultimo_acceso": ahora_utc()}}
     )
 
     # Generar JWT token
@@ -156,7 +156,7 @@ async def obtener_perfil(usuario: dict, db) -> dict:
         "total_outfits_generados": usuario.get("total_outfits_generados", 0),
         "foto_perfil_url": usuario.get("foto_perfil_url", None),
         "foto_avatar_url": usuario.get("foto_avatar_url", None),
-        "creado_en": usuario.get("creado_en", datetime.utcnow()).isoformat()
+        "creado_en": usuario.get("creado_en", ahora_utc()).isoformat()
     }
 
 

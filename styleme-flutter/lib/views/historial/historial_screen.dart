@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:styleme/config/theme.dart';
 import 'package:styleme/controllers/historial_controller.dart';
 import 'package:styleme/models/feedback_model.dart';
+import 'package:styleme/views/recomendacion/outfit_detalle_screen.dart';
 import 'package:styleme/widgets/outfit_card.dart';
 
 class HistorialScreen extends StatefulWidget {
@@ -216,11 +217,19 @@ class _HistorialScreenState extends State<HistorialScreen> {
                       ],
                     ),
                   ),
-                  OutfitCard(
-                    outfit: outfit,
-                    onLike: () => ctrl.darFeedback(outfit.id, 'liked'),
-                    onSave: () => ctrl.darFeedback(outfit.id, 'saved'),
-                    onDislike: () => ctrl.darFeedback(outfit.id, 'disliked'),
+                  GestureDetector(
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => OutfitDetalleScreen(outfit: outfit),
+                      ),
+                    ),
+                    child: OutfitCard(
+                      outfit: outfit,
+                      onLike: () => ctrl.darFeedback(outfit.id, 'liked'),
+                      onSave: () => ctrl.darFeedback(outfit.id, 'saved'),
+                      onDislike: () => ctrl.darFeedback(outfit.id, 'disliked'),
+                    ),
                   ),
                 ],
               ),

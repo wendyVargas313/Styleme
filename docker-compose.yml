@@ -4,7 +4,7 @@ services:
     volumes:
       - mongo-data:/data/db
     ports:
-      - "27018:27017"
+      - "127.0.0.1:27018:27017"  # solo este equipo: Mongo no tiene contraseña
     restart: unless-stopped
 
   backend:
@@ -21,6 +21,8 @@ services:
       ML_MODELS_PATH: /app/models
       UPLOADS_PATH: /app/uploads
       YOLO_CONFIG_DIR: /tmp/Ultralytics
+      YOLO_AUTOINSTALL: "false"
+      TZ: America/Bogota
       WATCHFILES_FORCE_POLLING: "true"
     volumes:
       - ./styleme-backend/app:/app/app

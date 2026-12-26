@@ -1,5 +1,7 @@
 # StyleMe - Controlador de Recomendaciones de Outfits
+import asyncio
 import logging
+import time
 from datetime import datetime, date
 from pathlib import Path
 from typing import Optional
@@ -7,22 +9,21 @@ from bson import ObjectId
 from fastapi import HTTPException, status
 
 from app.config.settings import settings
+from app.controllers.guardarropa_controller import filtro_prendas_activas
 from app.models.prenda_model import PrendaModel
 from app.models.outfit_model import OutfitModel
+from app.models.espacio_prenda import TIPOS_VESTIBLES, categoria_tryon
 from app.models.momento import MOMENTO_DEFAULT
 from app.ml.ml_agent import ml_agent
 
 logger = logging.getLogger(__name__)
 
 
-def _tipo_a_categoria(tipo: str) -> str:
-    """Mapea el tipo de prenda detectado por YOLO a la categoría CatVTON."""
-    t = tipo.lower()
-    if any(k in t for k in ["dress", "vestido"]):
-        return "dresses"
-    if any(k in t for k in ["pant", "jean", "short", "trouser", "falda", "skirt", "legging"]):
-        return "lower"
-    return "upper"
+# Límites de /outfits-ia, en segundos. La app espera ApiConfig.outfitsIATimeout
+# (170 s): debe ser mayor que la suma de LIMITE_SALUD_IA y LIMITE_TOTAL_IA.
+LIMITE_SALUD_IA = 5
+LIMITE_IMAGEN_IA = 75
+LIMITE_TOTAL_IA = 150
 
 
 async def recomendar_outfit(
@@ -294,13 +295,16 @@ async def generar_outfits_ia(usuario: dict, momento: Optional[str], db) -> dict:
     Genera outfits del día con imagen IA del usuario usando CatVTON.
 
     Proceso:
-    1. Verificar que el usuario tiene foto de perfil
-    2. Obtener outfits del día del recomendador KNN
-    3. Para cada outfit, llamar a CatVTON con la foto de perfil y la prenda base
-    4. Retornar lista de outfits con imagen generada
+    1. Verificar que el usuario tiene foto de perfil y prendas de vestir
+    2. Comprobar que CatVTON responde; si no, se contesta enseguida sin
+       generar ni guardar outfits
+    3. Obtener outfits del día del recomendador
+    4. Para cada outfit, llamar a CatVTON con la foto de perfil y la prenda base
+    5. Retornar lista de outfits con imagen generada
 
     Returns:
-        dict con lista de outfits con imagen generada en base64
+        dict con lista de outfits con imagen generada en base64 y "estado":
+        "ok", "sin_prendas" o "ia_no_disponible"
     """
     from app.services.virtual_tryon_service import VirtualTryOnService
 
@@ -323,21 +327,45 @@ async def generar_outfits_ia(usuario: dict, momento: Optional[str], db) -> dict:
     persona_bytes = foto_path.read_bytes()
     usuario_id = str(usuario["_id"])
 
+    def respuesta(estado: str, outfits_ia: list) -> dict:
+        return {
+            "success": True,
+            "total": len(outfits_ia),
+            "outfits_ia": outfits_ia,
+            "estado": estado,
+        }
+
+    hay_vestibles = await db.prendas.find_one(
+        {**filtro_prendas_activas(usuario_id), "tipo": {"$in": TIPOS_VESTIBLES}}, {"_id": 1}
+    )
+    if not hay_vestibles:
+        return respuesta("sin_prendas", [])
+
+    # Antes de generar: obtener_outfits_diarios guarda los outfits en Mongo
+    try:
+        service = VirtualTryOnService(db)
+    except ValueError:  # CATVTON_TRYON_URL sin configurar
+        logger.warning("CatVTON no disponible: falta CATVTON_TRYON_URL")
+        return respuesta("ia_no_disponible", [])
+    if not await service.esta_disponible(LIMITE_SALUD_IA):
+        return respuesta("ia_no_disponible", [])
+
     # 3. Obtener outfits del día del recomendador
     diarios = await obtener_outfits_diarios(momento, usuario_id, db)
     outfits = diarios.get("outfits_del_dia", [])
 
     if not outfits:
-        return {"success": True, "total": 0, "outfits_ia": []}
+        return respuesta("sin_prendas", [])
 
     # 4. Llamar CatVTON para cada outfit
-    service = VirtualTryOnService(db)
     resultados = []
+    fin = time.monotonic() + LIMITE_TOTAL_IA
 
     for outfit in outfits:
         prenda_base = outfit["prenda_base"]
-        tipo = prenda_base.get("tipo", "")
-        categoria = _tipo_a_categoria(tipo)
+        categoria = categoria_tryon(prenda_base.get("tipo", ""))
+        if categoria is None:  # calzado, accesorio o desconocido
+            continue
         imagen_url = prenda_base.get("imagen_url", "")
 
         prenda_path = Path(".") / imagen_url.lstrip("/")
@@ -347,9 +375,10 @@ async def generar_outfits_ia(usuario: dict, momento: Optional[str], db) -> dict:
 
         try:
             prenda_bytes = prenda_path.read_bytes()
-            resultado = await service.generar_tryon_desde_bytes(
-                persona_bytes, prenda_bytes, categoria
-            )
+            async with asyncio.timeout(min(LIMITE_IMAGEN_IA, fin - time.monotonic())):
+                resultado = await service.generar_tryon_desde_bytes(
+                    persona_bytes, prenda_bytes, categoria
+                )
             resultados.append({
                 "outfit_id": outfit["outfit_id"],
                 "imagen_generada": resultado["imagen_resultado"],
@@ -357,13 +386,14 @@ async def generar_outfits_ia(usuario: dict, momento: Optional[str], db) -> dict:
                 "complementos": outfit["complementos"],
                 "tiempo_generacion": resultado.get("tiempo_total_backend", 0)
             })
+        except TimeoutError:
+            # Colab puede seguir ocupado con esta imagen: pedir más solo alarga
+            # la espera. Se entrega lo que ya esté listo.
+            logger.warning(f"CatVTON no terminó a tiempo; imágenes listas: {len(resultados)}")
+            break
         except Exception as e:
-            logger.error(f"CatVTON falló para outfit {outfit.get('outfit_id')}: {e}")
+            logger.error(f"CatVTON falló para outfit {outfit.get('outfit_id')}: {type(e).__name__}")
 
     logger.info(f"✅ Outfits IA generados: {len(resultados)} para usuario {usuario_id}")
 
-    return {
-        "success": True,
-        "total": len(resultados),
-        "outfits_ia": resultados
-    }
+    return respuesta("ok" if resultados else "ia_no_disponible", resultados)

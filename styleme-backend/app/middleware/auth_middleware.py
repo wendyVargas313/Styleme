@@ -4,15 +4,17 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from bson import ObjectId
-from datetime import datetime
+from pymongo.errors import PyMongoError
 
 from app.config.settings import settings
 from app.config.database import get_db
+from app.config.tiempo import ahora_utc
 
 logger = logging.getLogger(__name__)
 
-# Esquema de autenticación Bearer
-security = HTTPBearer()
+# Esquema de autenticación Bearer. Sin auto_error: respondería 403 cuando
+# falta el token, y aquí todo problema de sesión es 401.
+security = HTTPBearer(auto_error=False)
 
 
 def crear_token(usuario_id: str, email: str) -> str:
@@ -31,8 +33,8 @@ def crear_token(usuario_id: str, email: str) -> str:
     payload = {
         "sub": usuario_id,
         "email": email,
-        "exp": datetime.utcnow() + timedelta(days=settings.JWT_EXPIRE_DAYS),
-        "iat": datetime.utcnow()
+        "exp": ahora_utc() + timedelta(days=settings.JWT_EXPIRE_DAYS),
+        "iat": ahora_utc()
     }
 
     token = jwt.encode(
@@ -83,7 +85,7 @@ def verificar_token(token: str) -> dict:
 
 
 async def get_usuario_actual(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
     db=Depends(get_db)
 ) -> dict:
     """
@@ -94,9 +96,17 @@ async def get_usuario_actual(
         dict: Documento del usuario en MongoDB
     
     Raises:
-        HTTPException 401: Si el token es inválido
-        HTTPException 404: Si el usuario no existe
+        HTTPException 401: Si el token falta o es inválido, o si el usuario
+            no existe o está inactivo
+        HTTPException 503: Si la base de datos no responde
     """
+    if credentials is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Falta el token de autenticación",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+
     # Verificar token JWT
     datos_token = verificar_token(credentials.credentials)
     usuario_id = datos_token["usuario_id"]
@@ -110,20 +120,27 @@ async def get_usuario_actual(
 
         if not usuario:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
+                status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Usuario no encontrado o inactivo"
             )
 
         # Actualizar último acceso
         await db.usuarios.update_one(
             {"_id": ObjectId(usuario_id)},
-            {"$set": {"ultimo_acceso": datetime.utcnow()}}
+            {"$set": {"ultimo_acceso": ahora_utc()}}
         )
 
         return usuario
 
     except HTTPException:
         raise
+    except PyMongoError as e:
+        # No es un problema del token: un 401 aquí cerraría la sesión en la app
+        logger.error(f"Base de datos no disponible al autenticar: {type(e).__name__}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Servicio no disponible. Intenta de nuevo en unos minutos."
+        )
     except Exception as e:
         logger.error(f"Error obteniendo usuario actual: {e}")
         raise HTTPException(

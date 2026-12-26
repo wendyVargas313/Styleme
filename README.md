@@ -16,10 +16,26 @@ StyleMe permite digitalizar tu guardarropa y recibir recomendaciones de outfits 
 | Modelo | Tipo | Función | Métricas |
 |--------|------|---------|---------|
 | `styleme_detector.pt` | YOLOv8n | Detecta 20 tipos de prendas | mAP50: 65.9% |
-| `modelo_color.pkl` | KMeans sklearn | Clasifica 13 colores | Accuracy: 98.1% |
+| `modelo_color.pkl` | KMeans sklearn | Clasifica 13 colores | — |
 | `modelo_recomendador_outfits.pkl` | Co-ocurrencia real | Recomienda outfits compatibles | Sep: +0.499 |
 
 > Los tres modelos están **versionados en el repositorio** (5.4 MB en total). No hay que descargarlos ni entrenarlos: al clonar, ya están listos.
+
+### 🎯 Outfits por espacios
+
+Cada una de las 20 clases ocupa un espacio: superior, inferior, pieza única, abrigo, calzado, accesorio o desconocido (`app/models/espacio_prenda.py`). Un outfit lleva como máximo una prenda por espacio, una pieza única no se combina con superior ni inferior, y primero se completan torso, piernas y calzado. Si al armario le falta un espacio, el outfit sale incompleto.
+
+### 🌦️ Clima de las prendas
+
+Cada prenda se marca como **Soleado**, **Lluvioso** o ambos (versátil). El armario y "Crear outfit" se pueden filtrar por clima; las prendas versátiles aparecen en los dos filtros.
+
+### 🤖 Agente de eventos
+
+En "Crear outfit → Para un evento", el usuario escribe el evento, el lugar y la fecha, y recibe 3 outfits armados con su propio armario:
+
+1. Se consulta el clima: OpenWeather (hasta 5 días), pronóstico de Open-Meteo (6 a 10 días) o promedio histórico de Open-Meteo (más de 10 días).
+2. Un modelo de lenguaje en **Groq** (`openai/gpt-oss-120b`, con `qwen/qwen3.8-27b` de respaldo si el principal deja de existir) propone las combinaciones.
+3. El backend descarta los outfits que usen prendas inexistentes o que incumplan las reglas de espacios, y reintenta una vez si no queda ninguno.
 
 ---
 
@@ -41,7 +57,8 @@ cd Styleme
 
 # 2. Crear el archivo .env del backend
 cp styleme-backend/.env.example styleme-backend/.env
-# Editar styleme-backend/.env y definir JWT_SECRET_KEY con un valor propio
+# Editar styleme-backend/.env: JWT_SECRET_KEY con un valor propio y, para el
+# agente de eventos, GROQ_API_KEY y OPENWEATHER_API_KEY
 
 # 3. Construir la imagen (primera vez: 8-15 min)
 docker compose build
@@ -78,18 +95,22 @@ docker compose up -d          # Levantar en segundo plano
 docker compose stop           # Detener (conserva el contenedor)
 docker compose logs -f        # Ver logs en vivo
 docker compose ps             # Estado del contenedor
-docker compose build          # Reconstruir tras cambiar código del backend
+docker compose build backend  # Reconstruir la imagen (ver la tabla de abajo)
 ```
 
-> ⚠️ **El código del backend está horneado dentro de la imagen.** Si modificas archivos `.py`, el contenedor no los ve hasta que ejecutes `docker compose build` de nuevo.
+| Si cambias… | Qué hacer |
+|---|---|
+| Archivos dentro de `styleme-backend/app/` | Nada: la carpeta está montada y uvicorn se recarga solo (unos segundos) |
+| `main.py`, `requirements.txt`, el `Dockerfile` o los modelos (`.pt`, `.pkl`) | `docker compose build backend` y luego `docker compose up -d` |
+| `docker-compose.yml` o `styleme-backend/.env` | `docker compose up -d` |
 
 ### 🗄️ Base de datos
 
 MongoDB corre dentro del propio `docker-compose` (servicio `mongo`), con un volumen
 persistente. **No hay que instalar MongoDB en el equipo.**
 
-La base queda publicada en `localhost:27018` por si quieres inspeccionarla con
-MongoDB Compass (se usa el 27018 y no el 27017 para no chocar con una instalación
+La base queda publicada en `localhost:27018`, accesible solo desde este equipo,
+por si quieres inspeccionarla con MongoDB Compass (se usa el 27018 y no el 27017 para no chocar con una instalación
 local, si existe).
 
 > 🔴 Nunca uses `docker compose down -v`: la bandera `-v` borra el volumen
@@ -161,7 +182,7 @@ Primer build: 3–8 minutos (Gradle completo). Después, hot reload con `r`, sal
 
 El probador virtual corre **fuera del proyecto**, en un notebook de Google Colab con GPU T4, expuesto mediante ngrok. La URL se configura en el `.env` como `CATVTON_TRYON_URL`.
 
-Para usarlo hay que tener el notebook de Colab activo.
+Para usarlo hay que tener el notebook de Colab activo. Si no responde, Inicio muestra los outfits del día con las fotos reales de las prendas. Solo se prueban prendas de vestir: el calzado y los accesorios no se envían al probador.
 
 > ⚠️ **Redes institucionales:** algunos firewalls (p. ej. FortiGuard) bloquean `ngrok-free.dev` por categoría *"Proxy Avoidance"*, y el Try-On falla de inmediato. Solución: usar datos móviles o hotspot.
 
@@ -191,6 +212,7 @@ Styleme/
 │       ├── controllers/             # Lógica de negocio (MVC-C)
 │       ├── views/                   # Routers FastAPI (MVC-V)
 │       ├── ml/                      # Agente ML (3 modelos)
+│       ├── services/                # Clima, Groq, Try-On e imágenes
 │       └── middleware/              # JWT + CORS
 │
 └── styleme-flutter/                 # Flutter Frontend
@@ -215,19 +237,31 @@ Styleme/
 | `POST` | `/api/v1/auth/registro` | Registrar usuario | ❌ |
 | `POST` | `/api/v1/auth/login` | Iniciar sesión (rate limit: 10/min por IP) | ❌ |
 | `GET` | `/api/v1/auth/perfil` | Ver perfil | ✅ |
+| `GET` | `/api/v1/auth/perfil/totales` | Totales de prendas, outfits y guardados | ✅ |
+| `POST` | `/api/v1/auth/foto-perfil` | Subir la foto para Try-On | ✅ |
+| `GET` | `/api/v1/auth/foto-perfil` | Obtener la foto para Try-On | ✅ |
+| `POST` | `/api/v1/auth/foto-avatar` | Subir el avatar | ✅ |
+| `GET` | `/api/v1/auth/foto-avatar` | Obtener el avatar | ✅ |
 | `POST` | `/api/v1/guardarropa/agregar` | Agregar prenda (con ML) | ✅ |
-| `GET` | `/api/v1/guardarropa/listar` | Listar prendas | ✅ |
+| `GET` | `/api/v1/guardarropa/listar` | Listar prendas (filtros y paginación) | ✅ |
 | `GET` | `/api/v1/guardarropa/stats` | Estadísticas del armario | ✅ |
-| `DELETE` | `/api/v1/guardarropa/{id}` | Eliminar prenda | ✅ |
-| `POST` | `/api/v1/recomendar/outfit` | Generar outfit | ✅ |
+| `PATCH` | `/api/v1/guardarropa/{id}` | Corregir tipo, color o clima | ✅ |
+| `DELETE` | `/api/v1/guardarropa/{id}` | Eliminar prenda (borrado lógico) | ✅ |
+| `POST` | `/api/v1/recomendar/outfit` | Generar outfit con una prenda | ✅ |
 | `GET` | `/api/v1/recomendar/diario` | Outfits del día | ✅ |
+| `POST` | `/api/v1/recomendar/outfits-ia` | Outfits del día con imagen de CatVTON | ✅ |
 | `GET` | `/api/v1/historial` | Ver historial | ✅ |
 | `POST` | `/api/v1/historial/feedback` | Dar feedback | ✅ |
 | `DELETE` | `/api/v1/historial/{id}` | Eliminar outfit | ✅ |
-| `POST` | `/api/v1/invitado/probar` | Modo invitado | ❌ |
+| `POST` | `/api/v1/agente/recomendar-evento` | Outfits para un evento | ✅ |
+| `GET` | `/api/v1/agente/recomendaciones` | Recomendaciones anteriores | ✅ |
+| `GET` | `/api/v1/agente/recomendaciones/{id}` | Detalle de una recomendación | ✅ |
+| `POST` | `/api/v1/agente/recomendaciones/{id}/outfits/{indice}/guardar` | Guardar o quitar un outfit del historial | ✅ |
+| `DELETE` | `/api/v1/agente/recomendaciones/{id}/outfits/{indice}` | Quitar un outfit de la recomendación | ✅ |
+| `POST` | `/api/v1/tryon` | Probador virtual | ✅ |
+| `GET` | `/api/v1/tryon/health` | Estado del módulo de Try-On | ❌ |
+| `POST` | `/api/v1/invitado/probar` | Prueba gratuita sin cuenta | ❌ |
 | `GET` | `/api/v1/health` | Health check | ❌ |
-
-> 📌 *Pendiente de documentar: los endpoints de foto de perfil / avatar (`foto_avatar_url`) añadidos posteriormente.*
 
 Documentación interactiva (Swagger): `http://localhost:8000/docs`
 
@@ -266,7 +300,8 @@ Imagen del usuario
   → Detecta tipo de prenda (20 clases)
   → Retorna bounding box + confianza
       ↓
-  Recorte de la prenda (bbox)
+  Prenda sin fondo (ML Kit en el celular o rembg;
+  si fallan, recorte del bounding box)
       ↓
   KMeans (modelo_color.pkl)
   → Clasifica color dominante (13 colores)
@@ -275,10 +310,10 @@ Imagen del usuario
       ↓
   Recomendador (modelo_recomendador_outfits.pkl)
   → score = 0.5×coocurrencia + 0.3×color + 0.2×momento
-  → Retorna top-K prendas más compatibles
+  → Elige la mejor prenda de cada espacio
 ```
 
-Adicionalmente, `rembg` (u2net) está disponible para eliminación de fondo. En Docker, el modelo `u2net.onnx` se cachea en un volumen para no descargarlo en cada arranque.
+`rembg` (u2net) quita el fondo al agregar una prenda cuando el celular no pudo hacerlo. En Docker, el modelo `u2net.onnx` se cachea en un volumen para no descargarlo en cada arranque.
 
 ---
 
@@ -313,6 +348,8 @@ curl http://localhost:8000/api/v1/health
 - `passlib[bcrypt]` — Hash de contraseñas
 - `slowapi` — Rate limiting
 - `rembg` + `onnxruntime` — Eliminación de fondo
+- `groq` — Agente de eventos (GPT-OSS)
+- `httpx` — Clima y Try-On
 
 > 📌 **Versiones pineadas en Docker.** El `Dockerfile` fija `scikit-learn==1.9.0`, `ultralytics==8.4.81` y `torch==2.12.1+cpu`. Esto es intencional: `modelo_color.pkl` fue serializado con scikit-learn 1.9.0 y una versión distinta genera advertencias de incompatibilidad al cargarlo.
 >
@@ -325,6 +362,7 @@ curl http://localhost:8000/api/v1/health
 - `image_picker` — Cámara y galería
 - `cached_network_image` — Caché de imágenes
 - `google_fonts` — Tipografía Poppins
+- `google_mlkit_subject_segmentation` — Recorte de fondo en el celular
 
 ---
 

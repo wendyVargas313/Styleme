@@ -1,4 +1,4 @@
-// StyleMe - Presentación de una RecomendacionEvento (clima + outfits + notas + meta)
+// StyleMe - Presentación de una RecomendacionEvento (clima + outfits + notas)
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
@@ -30,7 +30,7 @@ class RecomendacionEventoView extends StatefulWidget {
 
 class _RecomendacionEventoViewState extends State<RecomendacionEventoView> {
   // Copia local editable de los outfits: la vista se usa tanto con la
-  // recomendación del controller (agente_evento_screen) como con la que
+  // recomendación del controller (agente_evento_view) como con la que
   // entrega el FutureBuilder del detalle (detalle_recomendacion_screen), que
   // no comparten estado entre sí. Mantener la copia aquí hace que el toggle
   // de "me gusta" y la eliminación se reflejen igual en ambas pantallas sin
@@ -190,24 +190,6 @@ class _RecomendacionEventoViewState extends State<RecomendacionEventoView> {
             ),
           ),
         ],
-        const SizedBox(height: 20),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: StyleMeTheme.card,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Text(
-            'meta: prendas_consideradas=${rec.meta.prendasConsideradas}, '
-            'prendas_totales=${rec.meta.prendasTotales}, '
-            'outfits_descartados=${rec.meta.outfitsDescartados}, '
-            'modelo=${rec.meta.modelo}, '
-            'tokens_prompt=${rec.meta.tokensPrompt}, '
-            'latencia_ms=${rec.meta.latenciaMs}',
-            style: GoogleFonts.poppins(color: StyleMeTheme.textSecondary, fontSize: 11),
-          ),
-        ),
         if (widget.footer != null) ...[
           const SizedBox(height: 20),
           widget.footer!,
@@ -263,6 +245,7 @@ class _RecomendacionEventoViewState extends State<RecomendacionEventoView> {
           ),
           const SizedBox(height: 8),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (int i = 0; i < outfit.prendas.length; i++) ...[
                 if (i > 0) const SizedBox(width: 8),
@@ -345,7 +328,7 @@ class _RecomendacionEventoViewState extends State<RecomendacionEventoView> {
           '${AppConstants.etiquetaTipo(p.tipo)} ${p.color}',
           style: GoogleFonts.poppins(color: StyleMeTheme.textPrimary, fontSize: 11),
           textAlign: TextAlign.center,
-          maxLines: 1,
+          maxLines: 3,
           overflow: TextOverflow.ellipsis,
         ),
       ],

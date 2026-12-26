@@ -10,12 +10,19 @@ enum HistorialEstado { inicial, cargando, listo, error }
 class HistorialController extends ChangeNotifier with RecargaInteligente {
   final ApiService _api = ApiService();
 
+  // Se llama cuando cambia la cantidad de prendas, outfits o guardados.
+  final VoidCallback alCambiarTotales;
+
+  HistorialController({required this.alCambiarTotales});
+
   HistorialEstado _estado = HistorialEstado.inicial;
   List<OutfitModel> _outfits = [];
   String _filtroActivo = 'all';
   int _total = 0;
   String? _mensajeError;
   bool _ultimoRefrescoFallo = false;
+  // Descarta la respuesta de un filtro si mientras tanto se pidió otro.
+  int _generacion = 0;
 
   HistorialEstado get estado => _estado;
   List<OutfitModel> get outfits => _outfits;
@@ -38,6 +45,7 @@ class HistorialController extends ChangeNotifier with RecargaInteligente {
     // No hay paginación local que reiniciar (siempre se pide page=1); la
     // lista tampoco se vacía antes de pedir, para no dejar la pantalla en
     // blanco ante un fallo puntual de red.
+    final generacion = ++_generacion;
     _filtroActivo = filtro;
     final huboDatosPrevios = _outfits.isNotEmpty;
     _estado = HistorialEstado.cargando;
@@ -50,6 +58,7 @@ class HistorialController extends ChangeNotifier with RecargaInteligente {
         queryParams: {'filtro': filtro, 'page': 1, 'limit': 50},
       );
 
+      if (generacion != _generacion) return;
       final data = response.data as Map<String, dynamic>;
       final outfitsJson = data['outfits'] as List? ?? [];
 
@@ -61,6 +70,7 @@ class HistorialController extends ChangeNotifier with RecargaInteligente {
       _ultimoRefrescoFallo = false;
       registrarCargaExitosa();
     } catch (e) {
+      if (generacion != _generacion) return;
       registrarCargaFallida();
       _mensajeError = 'Error cargando historial';
       if (huboDatosPrevios) {
@@ -81,6 +91,7 @@ class HistorialController extends ChangeNotifier with RecargaInteligente {
         'outfit_id': outfitId,
         'feedback': feedback,
       });
+      alCambiarTotales();
 
       // Actualizar localmente
       final idx = _outfits.indexWhere((o) => o.id == outfitId);
@@ -106,6 +117,7 @@ class HistorialController extends ChangeNotifier with RecargaInteligente {
   Future<bool> eliminarOutfit(String outfitId) async {
     try {
       await _api.delete(ApiConfig.eliminarOutfit(outfitId));
+      alCambiarTotales();
       _outfits.removeWhere((o) => o.id == outfitId);
       _total = (_total - 1).clamp(0, 9999);
       notifyListeners();

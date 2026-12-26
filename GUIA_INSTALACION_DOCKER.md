@@ -70,7 +70,7 @@ JWT_SECRET_KEY=mi_clave_secreta_personal_2026_xyz789
 > 🔒 Esta clave firma los tokens de sesión. Cada instalación debe tener la suya.
 > El archivo `.env` **no se sube al repositorio** (está en `.gitignore`), así que tu clave se queda solo en tu equipo.
 
-El resto de variables funcionan tal cual — no hace falta tocarlas.
+El resto de variables funcionan tal cual, salvo dos funciones que necesitan tus propias claves: `GROQ_API_KEY` y `OPENWEATHER_API_KEY` para "Para un evento", y `CATVTON_TRYON_URL` (agrégala si no está) para el probador virtual. Sin ellas, lo demás funciona igual.
 
 ---
 
@@ -171,7 +171,7 @@ curl -X POST http://localhost:8000/api/v1/auth/login -H "Content-Type: applicati
 | Ver los logs en vivo | `docker compose logs -f` |
 | Ver solo los logs del backend | `docker compose logs -f backend` |
 | Ver el estado | `docker compose ps` |
-| Reconstruir tras cambiar código | `docker compose build` y luego `docker compose up -d` |
+| Reconstruir la imagen (ver abajo cuándo hace falta) | `docker compose build backend` y luego `docker compose up -d` |
 
 > 🔴 **Nunca uses `docker compose down -v`.**
 > La bandera `-v` **borra la base de datos completa** (usuarios, prendas, outfits).
@@ -179,16 +179,22 @@ curl -X POST http://localhost:8000/api/v1/auth/login -H "Content-Type: applicati
 
 ---
 
-## ⚠️ Importante: el código está dentro de la imagen
+## ⚠️ Importante: qué se recarga solo y qué exige reconstruir
 
-Si modificas cualquier archivo `.py` del backend, **el contenedor no lo ve** hasta que reconstruyas:
+| Si cambias… | Qué hacer |
+|---|---|
+| Archivos dentro de `styleme-backend/app/` | Nada: la carpeta está montada y uvicorn se recarga solo (unos segundos) |
+| `main.py`, `requirements.txt`, el `Dockerfile` o los modelos (`.pt`, `.pkl`) | `docker compose build backend` y luego `docker compose up -d` |
+| `docker-compose.yml` o `styleme-backend/.env` | `docker compose up -d` |
+
+`main.py` y `requirements.txt` **van dentro de la imagen**: si los cambias, el contenedor no lo ve hasta que reconstruyas:
 
 ```powershell
-docker compose build
+docker compose build backend
 docker compose up -d
 ```
 
-Esto tarda menos que la primera vez (unos 1–3 minutos), porque Docker reutiliza las capas que no cambiaron.
+Con `main.py` o los modelos tarda poco, porque Docker reutiliza las capas que no cambiaron. Con `requirements.txt` vuelve a instalar las dependencias y puede tardar 10 minutos o más.
 
 ---
 
@@ -207,7 +213,7 @@ Windsurf es un editor basado en VS Code, así que funciona bien con este proyect
 
 ## 🗄️ Inspeccionar la base de datos (opcional)
 
-Si quieres ver los datos con MongoDB Compass, la base del contenedor está publicada en:
+Si quieres ver los datos con MongoDB Compass, la base del contenedor está publicada solo para este equipo (no se puede abrir desde otro de la red) en:
 
 ```
 mongodb://localhost:27018
@@ -226,7 +232,7 @@ mongodb://localhost:27018
 | `"database": "disconnected"` | El contenedor de Mongo no arrancó | `docker compose ps` y revisar `docker compose logs mongo` |
 | Los modelos salen en `false` | El build no copió los modelos | Verificar que los `.pkl` y `.pt` estén en la raíz del repo tras clonar |
 | El build falla al descargar | Problema de red o proxy | Reintentar; si persiste, revisar el proxy del equipo |
-| Cambié código y no se refleja | El código está horneado en la imagen | `docker compose build` y luego `up -d` |
+| Cambié código y no se refleja | `main.py`, `requirements.txt` y los modelos van dentro de la imagen | `docker compose build backend` y luego `docker compose up -d` |
 | Git pide contraseña y la rechaza | GitHub ya no acepta contraseñas | Usar `gh auth login` (ver paso 2) |
 
 ---

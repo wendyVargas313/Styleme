@@ -1,7 +1,8 @@
 # StyleMe - Modelo de datos para Usuario en MongoDB
-from datetime import datetime
 from bson import ObjectId
 from typing import Optional
+
+from app.config.tiempo import ahora_utc
 
 
 class UserModel:
@@ -27,8 +28,8 @@ class UserModel:
             "total_outfits_generados": 0,
             "foto_perfil_url": None,  # Foto de Try-On (cuerpo completo)
             "foto_avatar_url": None,  # Avatar de identidad (para círculo en UI)
-            "creado_en": datetime.utcnow(),
-            "ultimo_acceso": datetime.utcnow()
+            "creado_en": ahora_utc(),
+            "ultimo_acceso": ahora_utc()
         }
 
     @staticmethod
@@ -45,6 +46,6 @@ class UserModel:
             "total_outfits_generados": doc.get("total_outfits_generados", 0),
             "foto_perfil_url": doc.get("foto_perfil_url", None),
             "foto_avatar_url": doc.get("foto_avatar_url", None),
-            "creado_en": doc.get("creado_en", datetime.utcnow()).isoformat(),
-            "ultimo_acceso": doc.get("ultimo_acceso", datetime.utcnow()).isoformat()
+            "creado_en": doc.get("creado_en", ahora_utc()).isoformat(),
+            "ultimo_acceso": doc.get("ultimo_acceso", ahora_utc()).isoformat()
         }

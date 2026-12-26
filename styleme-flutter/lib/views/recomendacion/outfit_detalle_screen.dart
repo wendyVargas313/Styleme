@@ -148,8 +148,9 @@ class _OutfitDetalleScreenState extends State<OutfitDetalleScreen> {
       child: Row(
         children: [
           // Imagen
+          const SizedBox(width: 12),
           ClipRRect(
-            borderRadius: const BorderRadius.horizontal(left: Radius.circular(16)),
+            borderRadius: BorderRadius.circular(10),
             child: SizedBox(
               width: 100,
               height: 100,
@@ -185,6 +186,10 @@ class _OutfitDetalleScreenState extends State<OutfitDetalleScreen> {
                   _infoChip(prenda.color, Icons.palette),
                   const SizedBox(height: 4),
                   _infoChip(AppConstants.etiquetaMomento(prenda.momento), Icons.wb_sunny_outlined),
+                  if (!prenda.activa) ...[
+                    const SizedBox(height: 4),
+                    _notaBorrada(),
+                  ],
                 ],
               ),
             ),
@@ -199,6 +204,7 @@ class _OutfitDetalleScreenState extends State<OutfitDetalleScreen> {
     final colorScore = score > 0.7 ? StyleMeTheme.success : score > 0.5 ? StyleMeTheme.primary : StyleMeTheme.textSecondary;
 
     return Container(
+      padding: const EdgeInsets.only(top: 12),
       decoration: BoxDecoration(color: StyleMeTheme.card, borderRadius: BorderRadius.circular(16)),
       child: Column(
         children: [
@@ -241,10 +247,12 @@ class _OutfitDetalleScreenState extends State<OutfitDetalleScreen> {
                     Text(AppConstants.etiquetaTipo(comp.prenda.tipo), style: GoogleFonts.poppins(color: StyleMeTheme.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),
                     Text('${comp.prenda.color} • ${AppConstants.etiquetaMomento(comp.prenda.momento)}',
                         style: GoogleFonts.poppins(color: StyleMeTheme.textSecondary, fontSize: 12)),
+                    if (!comp.prenda.activa) _notaBorrada(),
                   ],
                 ),
               ),
-              // Score
+              // Score (los outfits de evento los arma la IA, sin puntuación)
+              if (comp.detalle.isNotEmpty)
               Container(
                 margin: const EdgeInsets.only(right: 14),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -254,7 +262,10 @@ class _OutfitDetalleScreenState extends State<OutfitDetalleScreen> {
             ],
           ),
           // Desglose del score
-          if (comp.detalle.isNotEmpty) _desglosScore(comp.detalle),
+          if (comp.detalle.isNotEmpty)
+            _desglosScore(comp.detalle)
+          else
+            const SizedBox(height: 12),
         ],
       ),
     );
@@ -262,7 +273,7 @@ class _OutfitDetalleScreenState extends State<OutfitDetalleScreen> {
 
   Widget _desglosScore(Map<String, dynamic> detalle) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
       child: Row(
         children: [
           _scoreItem('Co-ocurrencia', detalle['coocurrencia'] ?? 0, 'x0.5'),
@@ -286,7 +297,7 @@ class _OutfitDetalleScreenState extends State<OutfitDetalleScreen> {
   }
 
   Widget _scoreGlobal(List<ComplementoOutfit> complementos) {
-    if (complementos.isEmpty) return const SizedBox();
+    if (complementos.every((c) => c.detalle.isEmpty)) return const SizedBox();
     final avgScore = complementos.fold<double>(0, (s, c) => s + c.score) / complementos.length;
 
     return Container(
@@ -352,13 +363,17 @@ class _OutfitDetalleScreenState extends State<OutfitDetalleScreen> {
     );
   }
 
-  Widget _infoChip(String texto, IconData icono) {
+  // El historial es un registro: la prenda se muestra aunque se haya borrado.
+  Widget _notaBorrada() =>
+      _infoChip('Ya no está en tu armario', Icons.info_outline, color: StyleMeTheme.accent);
+
+  Widget _infoChip(String texto, IconData icono, {Color color = StyleMeTheme.textSecondary}) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icono, size: 11, color: StyleMeTheme.textSecondary),
+        Icon(icono, size: 11, color: color),
         const SizedBox(width: 4),
-        Text(texto, style: GoogleFonts.poppins(color: StyleMeTheme.textSecondary, fontSize: 11)),
+        Flexible(child: Text(texto, style: GoogleFonts.poppins(color: color, fontSize: 11))),
       ],
     );
   }

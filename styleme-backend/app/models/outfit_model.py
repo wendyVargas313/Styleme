@@ -1,7 +1,8 @@
 # StyleMe - Modelo de datos para Outfit en MongoDB
-from datetime import datetime
 from bson import ObjectId
 from typing import List, Optional
+
+from app.config.tiempo import ahora_utc
 
 
 class OutfitModel:
@@ -26,7 +27,7 @@ class OutfitModel:
             "feedback": "none",
             "momento": momento,
             "tipo_generacion": tipo_generacion,
-            "generado_en": datetime.utcnow()
+            "generado_en": ahora_utc()
         }
 
     @staticmethod
@@ -48,5 +49,5 @@ class OutfitModel:
             "feedback": doc.get("feedback", "none"),
             "momento": doc.get("momento"),
             "tipo_generacion": doc.get("tipo_generacion", "manual"),
-            "generado_en": doc.get("generado_en", datetime.utcnow()).isoformat()
+            "generado_en": doc.get("generado_en", ahora_utc()).isoformat()
         }

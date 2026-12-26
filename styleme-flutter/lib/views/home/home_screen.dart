@@ -3,16 +3,19 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import 'package:styleme/app/routes.dart';
 import 'package:styleme/config/constants.dart';
 import 'package:styleme/config/theme.dart';
 import 'package:styleme/controllers/auth_controller.dart';
 import 'package:styleme/controllers/guardarropa_controller.dart';
 import 'package:styleme/controllers/recomendacion_controller.dart';
+import 'package:styleme/controllers/totales_controller.dart';
 import 'package:styleme/models/outfit_ia_model.dart';
 import 'package:styleme/views/guardarropa/guardarropa_screen.dart';
 import 'package:styleme/views/historial/historial_screen.dart';
 import 'package:styleme/views/perfil/perfil_screen.dart';
 import 'package:styleme/controllers/historial_controller.dart';
+import 'package:styleme/widgets/boton_agregar_prenda.dart';
 import 'package:styleme/widgets/glass_kit.dart';
 import 'package:styleme/widgets/outfit_visual_card.dart';
 import 'package:styleme/widgets/loading_widget.dart';
@@ -29,15 +32,12 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _tabActual = 0;
 
-  final List<Widget> _pantallas = [
+  late final List<Widget> _pantallas = [
     const _HomeTab(),
     const GuardarropaScreen(),
     const HistorialScreen(),
-    const PerfilScreen(),
+    PerfilScreen(abrirArmario: _abrirArmario, abrirHistorial: _abrirHistorial),
   ];
-
-  // Permite que widgets hijos naveguen entre tabs
-  void navegarA(int index) => _cambiarTab(index);
 
   @override
   void initState() {
@@ -90,6 +90,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         break;
       case 3:
         context.read<AuthController>().refrescarSiHaceFalta();
+        context.read<TotalesController>().cargar();
         break;
     }
   }
@@ -97,6 +98,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _cambiarTab(int index) {
     setState(() => _tabActual = index);
     _refrescarPestana(index);
+  }
+
+  // Desde Perfil: sin filtros, para que la lista coincida con el total tocado.
+  void _abrirArmario() {
+    context.read<GuardarropaController>().aplicarFiltros();
+    _cambiarTab(1);
+  }
+
+  void _abrirHistorial(String filtro) {
+    context.read<HistorialController>().cargarHistorial(filtro: filtro, resetear: true);
+    _cambiarTab(2);
   }
 
   @override
@@ -150,6 +162,7 @@ class _HomeTabState extends State<_HomeTab> {
 
     return Scaffold(
       backgroundColor: StyleMeTheme.background,
+      floatingActionButton: const BotonAgregarPrenda(),
       body: CustomScrollView(
         slivers: [
           // Header con saludo
@@ -234,16 +247,19 @@ class _HomeTabState extends State<_HomeTab> {
           ),
           // Secciones principales
           SliverPadding(
-            padding: const EdgeInsets.all(20),
+            // El espacio inferior deja libre la zona del botón +.
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 96),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
                 // ── Sección IA ─────────────────────────────
                 FadeSlideIn(
                   delay: const Duration(milliseconds: 60),
                   child: _sectionHeader(
-                    'Tu look de hoy con IA',
-                    onRefresh: () =>
-                        context.read<RecomendacionController>().cargarOutfitsIA(),
+                    recCtrl.iaNoDisponible ? 'Tu look de hoy' : 'Tu look de hoy con IA',
+                    onRefresh: () {
+                      if (recCtrl.iaNoDisponible) recCtrl.cargarOutfitsDiarios();
+                      recCtrl.cargarOutfitsIA();
+                    },
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -251,25 +267,28 @@ class _HomeTabState extends State<_HomeTab> {
                   delay: const Duration(milliseconds: 120),
                   child: _buildSeccionIA(context, recCtrl),
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
 
                 // ── Sección outfits clásicos ────────────────
-                FadeSlideIn(
-                  delay: const Duration(milliseconds: 180),
-                  child: _sectionHeader('Combinaciones del día', onRefresh: () {
-                    context.read<RecomendacionController>().cargarOutfitsDiarios();
-                  }),
-                ),
-                const SizedBox(height: 12),
-                FadeSlideIn(
-                  delay: const Duration(milliseconds: 240),
-                  child: _buildOutfitsDiarios(context, recCtrl),
-                ),
-                const SizedBox(height: 24),
+                // Sin probador virtual ya se muestran arriba.
+                if (!recCtrl.iaNoDisponible) ...[
+                  FadeSlideIn(
+                    delay: const Duration(milliseconds: 180),
+                    child: _sectionHeader('Combinaciones del día', onRefresh: () {
+                      context.read<RecomendacionController>().cargarOutfitsDiarios();
+                    }),
+                  ),
+                  const SizedBox(height: 12),
+                  FadeSlideIn(
+                    delay: const Duration(milliseconds: 240),
+                    child: _buildOutfitsDiarios(context, recCtrl),
+                  ),
+                  const SizedBox(height: 16),
+                ],
 
                 FadeSlideIn(
                   delay: const Duration(milliseconds: 300),
-                  child: _buildAccesosRapidos(context),
+                  child: _buildCrearOutfit(context),
                 ),
               ]),
             ),
@@ -310,7 +329,22 @@ class _HomeTabState extends State<_HomeTab> {
       return _buildSkeletonIA();
     }
 
-    // Estado: sin foto de perfil → banner de acción
+    // Estado: CatVTON apagado → outfits del día con las fotos reales
+    if (recCtrl.iaNoDisponible) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildOutfitsDiarios(context, recCtrl),
+          const SizedBox(height: 8),
+          Text(
+            'El probador virtual no está disponible ahora',
+            style: GoogleFonts.poppins(color: StyleMeTheme.textSecondary, fontSize: 11),
+          ),
+        ],
+      );
+    }
+
+    // Estado: sin foto para Try-On → banner de acción
     if (recCtrl.sinFotoPerfil) {
       return _buildBannerSinFoto(context);
     }
@@ -335,8 +369,8 @@ class _HomeTabState extends State<_HomeTab> {
       );
     }
 
-    // Estado: sin outfits IA aún
-    if (recCtrl.outfitsIA.isEmpty) {
+    // Estado: armario sin prendas de vestir
+    if (recCtrl.iaSinPrendas) {
       return Container(
         height: 100,
         decoration: BoxDecoration(
@@ -360,6 +394,9 @@ class _HomeTabState extends State<_HomeTab> {
         ),
       );
     }
+
+    // Estado: todavía no se han pedido
+    if (recCtrl.outfitsIA.isEmpty) return _buildSkeletonIA();
 
     // Estado: outfits IA listos → carrusel de tarjetas
     return SizedBox(
@@ -419,7 +456,7 @@ class _HomeTabState extends State<_HomeTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Agrega tu foto de perfil',
+                  'Agrega tu foto para Try-On',
                   style: GoogleFonts.poppins(
                     color: StyleMeTheme.textPrimary,
                     fontWeight: FontWeight.w600,
@@ -439,11 +476,7 @@ class _HomeTabState extends State<_HomeTab> {
           ),
           const SizedBox(width: 8),
           GestureDetector(
-            onTap: () {
-              // Navegar a la pestaña Perfil (índice 3)
-              final homeState = context.findAncestorStateOfType<_HomeScreenState>();
-              homeState?.navegarA(3);
-            },
+            onTap: () => Navigator.pushNamed(context, AppRoutes.tryon),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
@@ -676,81 +709,17 @@ class _HomeTabState extends State<_HomeTab> {
     );
   }
 
-  Widget _buildAccesosRapidos(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Accesos rápidos',
-          style: GoogleFonts.poppins(
-            color: StyleMeTheme.textPrimary,
-            fontSize: 17,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _accesoRapido(
-                context,
-                icono: Icons.add_photo_alternate,
-                titulo: 'Agregar prenda',
-                onTap: () => Navigator.pushNamed(context, '/agregar-prenda'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _accesoRapido(
-                context,
-                icono: Icons.auto_awesome,
-                titulo: 'Crear outfit',
-                onTap: () => Navigator.pushNamed(context, '/recomendacion'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _accesoRapido(
-                context,
-                icono: Icons.dry_cleaning,
-                titulo: 'Virtual Try-On',
-                onTap: () => Navigator.pushNamed(context, '/tryon'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            // Punto de entrada temporal - Fase 9
-            Expanded(
-              child: _accesoRapido(
-                context,
-                icono: Icons.event,
-                titulo: 'Evento',
-                onTap: () => Navigator.pushNamed(context, '/agente-evento'),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _accesoRapido(
-    BuildContext context, {
-    required IconData icono,
-    required String titulo,
-    required VoidCallback onTap,
-  }) {
+  Widget _buildCrearOutfit(BuildContext context) {
     return GestureDetector(
-      onTap: onTap,
+      onTap: () => Navigator.pushNamed(context, AppRoutes.recomendacion),
       child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+        padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: StyleMeTheme.card,
           borderRadius: BorderRadius.circular(16),
           boxShadow: StyleMeTheme.sombraCard,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: Row(
           children: [
             Container(
               padding: const EdgeInsets.all(10),
@@ -758,21 +727,32 @@ class _HomeTabState extends State<_HomeTab> {
                 gradient: StyleMeTheme.gradientePrimario,
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(icono, color: Colors.white, size: 22),
+              child: const Icon(Icons.auto_awesome, color: Colors.white, size: 22),
             ),
-            const SizedBox(height: 10),
-            Text(
-              titulo,
-              textAlign: TextAlign.center,
-              softWrap: true,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.poppins(
-                color: StyleMeTheme.textPrimary,
-                fontWeight: FontWeight.w500,
-                fontSize: 12,
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Crear outfit',
+                    style: GoogleFonts.poppins(
+                      color: StyleMeTheme.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                    ),
+                  ),
+                  Text(
+                    'Con una prenda o para un evento',
+                    style: GoogleFonts.poppins(
+                      color: StyleMeTheme.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
               ),
             ),
+            const Icon(Icons.chevron_right, color: StyleMeTheme.textSecondary),
           ],
         ),
       ),

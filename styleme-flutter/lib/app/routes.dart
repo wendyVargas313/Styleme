@@ -1,7 +1,6 @@
 // StyleMe - Rutas nombradas de la aplicación
 import 'package:flutter/material.dart';
 import 'package:styleme/models/prenda_model.dart';
-import 'package:styleme/views/agente/agente_evento_screen.dart';
 import 'package:styleme/views/agente/detalle_recomendacion_screen.dart';
 import 'package:styleme/views/agente/historial_eventos_screen.dart';
 import 'package:styleme/views/auth/guest_screen.dart';
@@ -22,7 +21,6 @@ class AppRoutes {
   static const String agregarPrenda = '/agregar-prenda';
   static const String recomendacion = '/recomendacion';
   static const String tryon = '/tryon';
-  static const String agenteEvento = '/agente-evento';
   static const String historialEventos = '/historial-eventos';
   static const String detalleRecomendacion = '/detalle-recomendacion';
 
@@ -39,7 +37,6 @@ class AppRoutes {
           return RecomendacionScreen(prendaInicial: prenda);
         },
         tryon: (_) => const TryonScreen(),
-        agenteEvento: (_) => const AgenteEventoScreen(),
         historialEventos: (_) => const HistorialEventosScreen(),
         detalleRecomendacion: (ctx) {
           // Requiere el id de la recomendación como argumento

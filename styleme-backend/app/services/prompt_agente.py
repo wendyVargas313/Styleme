@@ -3,10 +3,15 @@
 
 SYSTEM_PROMPT, EXPRESION_POR_CONFIANZA y construir_mensaje_usuario están
 copiados tal cual de scripts/verificar_prompt_agente.py, donde fueron
-verificados contra la API real de Groq. No modificar ese texto sin volver
-a correr la verificación.
+verificados contra la API real de Groq. Después se añadieron las reglas
+6-9 y el espacio de cada prenda en la lista. No modificar ese texto sin
+volver a verificar contra Groq.
 """
 
+from app.models.espacio_prenda import (
+    ABRIGO, ACCESORIO, CALZADO, DESCONOCIDO, INFERIOR, PIEZA_UNICA, SUPERIOR,
+    conflicto_de_espacios, espacio_de
+)
 from app.models.momento import momento_de_prenda
 from app.models.tipo_prenda import etiqueta_tipo
 
@@ -23,6 +28,12 @@ LEYENDA_MOMENTO = (
     "ropa abrigada para frio o lluvia, ambos = sirve en los dos casos"
 )
 
+# Código corto del espacio de cada prenda en la lista que ve el LLM
+ESPACIO_CORTO = {
+    SUPERIOR: "sup", INFERIOR: "inf", PIEZA_UNICA: "unica", ABRIGO: "abrigo",
+    CALZADO: "calzado", ACCESORIO: "acc", DESCONOCIDO: "otro",
+}
+
 SYSTEM_PROMPT = """Eres un asesor de vestuario. Recomiendas outfits usando UNICAMENTE las
 prendas del guardarropa que se te entrega.
 
@@ -37,6 +48,12 @@ REGLAS
    un hecho.
 5. Si el bloque de clima trae la marca (derivado), su descripcion es un
    promedio calculado, no una observacion. Tratala como tendencia.
+6. El ultimo dato de cada prenda es su espacio. Maximo una prenda por
+   espacio en cada outfit.
+7. Una prenda "unica" no va con ninguna "sup" ni "inf".
+8. Si la lista tiene "calzado", cada outfit lo incluye.
+9. Si hay alternativa: en eventos formales no uses Buzo, Pantaloneta ni
+   Camiseta interior; con maxima de 28C o mas no uses Buzo ni "abrigo".
 
 FORMATO
 Responde SOLO con un objeto JSON valido. Sin markdown, sin texto antes
@@ -65,7 +82,8 @@ def construir_mensaje_usuario(descripcion_evento: str, clima: dict, prendas: lis
     # etiqueta_tipo() es solo para el texto que ve el LLM: p['tipo'] (inglés)
     # es el que se guarda y se devuelve a la app, sin tocar.
     lineas = "\n".join(
-        f"{i} {etiqueta_tipo(p['tipo'])} {p['color']} {momento_de_prenda(p)}" for i, p in enumerate(prendas)
+        f"{i} {etiqueta_tipo(p['tipo'])} {p['color']} {momento_de_prenda(p)} {ESPACIO_CORTO[espacio_de(p['tipo'])]}"
+        for i, p in enumerate(prendas)
     )
     return f"""EVENTO: {descripcion_evento}
 LUGAR: {clima["lugar"]}
@@ -123,8 +141,15 @@ def filtrar_prendas(prendas: list[dict], clima: dict, limite: int = 40) -> list[
     recomendar con prendas de momento inadecuado que no poder recomendar
     (por ejemplo, un guardarropa pequeño compuesto solo de ropa de noche
     en un evento de clima cálido no debe vaciarse a cero opciones).
+
+    Las prendas de espacio "desconocido" no se envían, salvo que sin ellas
+    queden menos de 3 prendas.
     """
     momentos_permitidos = _momentos_permitidos(clima)
+
+    conocidas = [p for p in prendas if espacio_de(p["tipo"]) != DESCONOCIDO]
+    if len(conocidas) >= 3:
+        prendas = conocidas
 
     if momentos_permitidos is None:
         filtradas = list(prendas)
@@ -138,12 +163,14 @@ def filtrar_prendas(prendas: list[dict], clima: dict, limite: int = 40) -> list[
     return filtradas[:limite]
 
 
-def validar_outfits(contenido_json, n_prendas: int) -> tuple[list[dict], list[dict]]:
+def validar_outfits(contenido_json, prendas_enviadas: list[dict]) -> tuple[list[dict], list[dict]]:
     """
     Clasifica los outfits devueltos por el LLM en válidos y descartados.
 
+    `prendas_enviadas` es la lista que vio el LLM, en el mismo orden.
+
     No repara outfits parcialmente inválidos (p. ej. quitándoles un índice
-    inventado): un outfit al que se le quita una prenda deja de corresponder
+    inventado o una prenda que repite espacio): un outfit al que se le quita una prenda deja de corresponder
     a su justificación, así que se descarta completo. No lanza excepciones;
     solo clasifica — decidir qué hacer con cero outfits válidos es
     responsabilidad del controller.
@@ -178,9 +205,14 @@ def validar_outfits(contenido_json, n_prendas: int) -> tuple[list[dict], list[di
             descartados.append({"outfit": outfit, "motivo": "'prendas' contiene elementos no enteros"})
             continue
 
-        fuera_de_rango = [i for i in prendas if not (0 <= i <= n_prendas - 1)]
+        fuera_de_rango = [i for i in prendas if not (0 <= i <= len(prendas_enviadas) - 1)]
         if fuera_de_rango:
             descartados.append({"outfit": outfit, "motivo": f"índices fuera de rango: {fuera_de_rango}"})
+            continue
+
+        conflicto = conflicto_de_espacios(prendas_enviadas[i]["tipo"] for i in prendas)
+        if conflicto:
+            descartados.append({"outfit": outfit, "motivo": conflicto})
             continue
 
         outfits_validos.append(outfit)

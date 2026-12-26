@@ -1,5 +1,5 @@
 # StyleMe - Schemas Pydantic para Prenda
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional
 
 from app.models.momento import MOMENTOS_VALIDOS, MOMENTO_DEFAULT, normalizar_momento
@@ -10,7 +10,8 @@ class AgregarPrendaRequest(BaseModel):
     momento: str = Field(MOMENTO_DEFAULT, description="Momento: soleado/lluvioso/ambos")
     notas: Optional[str] = Field("", max_length=500, description="Notas opcionales")
 
-    @validator("momento")
+    @field_validator("momento")
+    @classmethod
     def validar_momento(cls, v):
         normalizado = normalizar_momento(v)
         if normalizado is None:

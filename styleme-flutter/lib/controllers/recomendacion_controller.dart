@@ -1,4 +1,5 @@
 // StyleMe - Controller de Recomendaciones (Provider)
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:styleme/config/api_config.dart';
 import 'package:styleme/config/constants.dart';
@@ -12,6 +13,11 @@ enum RecomendacionEstado { inicial, cargando, listo, error }
 
 class RecomendacionController extends ChangeNotifier with RecargaInteligente {
   final ApiService _api = ApiService();
+
+  // Se llama cuando cambia la cantidad de prendas, outfits o guardados.
+  final VoidCallback alCambiarTotales;
+
+  RecomendacionController({required this.alCambiarTotales});
 
   // ── Estado outfits diarios ──────────────────────────────────
   // El mixin RecargaInteligente (haceFaltaRecargar/registrarCarga...) solo
@@ -28,6 +34,8 @@ class RecomendacionController extends ChangeNotifier with RecargaInteligente {
   bool _generandoIA = false;
   bool _sinFotoPerfil = false;
   String? _errorIA;
+  // 'ok', 'sin_prendas' o 'ia_no_disponible'; null si aún no hay respuesta.
+  String? _estadoIA;
 
   RecomendacionEstado get estado => _estado;
   OutfitModel? get outfitActual => _outfitActual;
@@ -50,6 +58,8 @@ class RecomendacionController extends ChangeNotifier with RecargaInteligente {
   bool get generandoIA => _generandoIA;
   bool get sinFotoPerfil => _sinFotoPerfil;
   String? get errorIA => _errorIA;
+  bool get iaSinPrendas => _estadoIA == 'sin_prendas';
+  bool get iaNoDisponible => _estadoIA == 'ia_no_disponible';
 
   // Genera outfit basado en una prenda seleccionada. `momento` es opcional:
   // si es null, el backend no filtra candidatos por momento.
@@ -75,6 +85,7 @@ class RecomendacionController extends ChangeNotifier with RecargaInteligente {
       final data = response.data as Map<String, dynamic>;
 
       if (data['success'] == true) {
+        alCambiarTotales(); // el backend guarda cada outfit en el historial
         final recomendaciones = data['recomendaciones'] as List? ?? [];
 
         if (recomendaciones.isEmpty) {
@@ -160,6 +171,7 @@ class RecomendacionController extends ChangeNotifier with RecargaInteligente {
       _estado = RecomendacionEstado.listo;
       _ultimoRefrescoFallo = false;
       registrarCargaExitosa();
+      alCambiarTotales();
     } catch (e) {
       registrarCargaFallida();
       _mensajeError = _parsearError(e);
@@ -181,20 +193,23 @@ class RecomendacionController extends ChangeNotifier with RecargaInteligente {
     _generandoIA = true;
     _sinFotoPerfil = false;
     _errorIA = null;
+    _estadoIA = null;
     notifyListeners();
 
     try {
       final response = await _api.post(
         ApiConfig.outfitsIA,
         data: momento != null ? {'momento': momento} : {},
+        receiveTimeout: const Duration(milliseconds: ApiConfig.outfitsIATimeout),
       );
       final data = response.data as Map<String, dynamic>;
       _outfitsIA = (data['outfits_ia'] as List? ?? [])
           .map((o) => OutfitIAModel.fromJson(o as Map<String, dynamic>))
           .toList();
+      _estadoIA = data['estado'] as String?;
     } catch (e) {
-      final msg = e.toString();
-      if (msg.contains('400') && msg.contains('foto de perfil')) {
+      // El único 400 de este endpoint es la falta de foto de perfil.
+      if (e is DioException && e.response?.statusCode == 400) {
         _sinFotoPerfil = true;
       } else {
         _errorIA = 'No se pudieron generar outfits con IA';
@@ -202,6 +217,9 @@ class RecomendacionController extends ChangeNotifier with RecargaInteligente {
     } finally {
       _generandoIA = false;
       notifyListeners();
+      // También si falló: el backend guarda los outfits antes de pedir las
+      // imágenes.
+      alCambiarTotales();
     }
   }
 

@@ -1,25 +1,30 @@
 // StyleMe - Pantalla de Perfil de Usuario
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
-import 'package:styleme/app/routes.dart';
+import 'package:styleme/app/sesion.dart';
 import 'package:styleme/config/theme.dart';
 import 'package:styleme/controllers/auth_controller.dart';
-import 'package:styleme/controllers/guardarropa_controller.dart';
-import 'package:styleme/controllers/historial_controller.dart';
+import 'package:styleme/controllers/totales_controller.dart';
+import 'package:styleme/services/image_service.dart';
 import 'package:styleme/widgets/glass_kit.dart';
 
 class PerfilScreen extends StatefulWidget {
-  const PerfilScreen({super.key});
+  final VoidCallback abrirArmario;
+  // Recibe el filtro del historial ('all', 'saved'...).
+  final ValueChanged<String> abrirHistorial;
+
+  const PerfilScreen({
+    super.key,
+    required this.abrirArmario,
+    required this.abrirHistorial,
+  });
 
   @override
   State<PerfilScreen> createState() => _PerfilScreenState();
 }
 
 class _PerfilScreenState extends State<PerfilScreen> {
-  bool _subiendoFoto = false;
   bool _subiendoAvatar = false;
   static const _naranja = Color(0xFFFF6B00);
 
@@ -27,105 +32,33 @@ class _PerfilScreenState extends State<PerfilScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<AuthController>().refrescarPerfil();
+      _refrescar();
     });
   }
 
-  Future<void> _seleccionarFoto() async {
-    final picker = ImagePicker();
-    final opcion = await showModalBottomSheet<ImageSource>(
-      context: context,
-      backgroundColor: StyleMeTheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('Seleccionar foto',
-                style: GoogleFonts.poppins(
-                    color: StyleMeTheme.textPrimary,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16)),
-            const SizedBox(height: 16),
-            ListTile(
-              leading: const Icon(Icons.camera_alt, color: _naranja),
-              title: Text('Cámara',
-                  style: GoogleFonts.poppins(color: StyleMeTheme.textPrimary)),
-              onTap: () => Navigator.pop(context, ImageSource.camera),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library, color: _naranja),
-              title: Text('Galería',
-                  style: GoogleFonts.poppins(color: StyleMeTheme.textPrimary)),
-              onTap: () => Navigator.pop(context, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (opcion == null || !mounted) return;
-
-    final picked = await picker.pickImage(source: opcion, imageQuality: 90);
-    if (picked == null || !mounted) return;
-
-    setState(() => _subiendoFoto = true);
-    final ok = await context.read<AuthController>().subirFotoPerfil(File(picked.path));
-    if (!mounted) return;
-    setState(() => _subiendoFoto = false);
-
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(ok ? 'Foto actualizada' : 'Error al subir la foto'),
-      backgroundColor: ok ? _naranja : StyleMeTheme.error,
-    ));
-  }
+  Future<void> _refrescar() => Future.wait([
+        context.read<AuthController>().refrescarPerfil(),
+        context.read<TotalesController>().cargar(),
+      ]);
 
   Future<void> _seleccionarAvatar() async {
-    final picker = ImagePicker();
-    final opcion = await showModalBottomSheet<ImageSource>(
-      context: context,
-      backgroundColor: StyleMeTheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('Seleccionar avatar',
-                style: GoogleFonts.poppins(
-                    color: StyleMeTheme.textPrimary,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16)),
-            const SizedBox(height: 16),
-            ListTile(
-              leading: const Icon(Icons.camera_alt, color: _naranja),
-              title: Text('Cámara',
-                  style: GoogleFonts.poppins(color: StyleMeTheme.textPrimary)),
-              onTap: () => Navigator.pop(context, ImageSource.camera),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library, color: _naranja),
-              title: Text('Galería',
-                  style: GoogleFonts.poppins(color: StyleMeTheme.textPrimary)),
-              onTap: () => Navigator.pop(context, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
+    final resultado = await ImageService.preguntarYElegir(
+      context,
+      const OpcionesFoto(calidad: 90, camaraFrontal: true),
+      titulo: 'Seleccionar avatar',
     );
-
-    if (opcion == null || !mounted) return;
-
-    final picked = await picker.pickImage(source: opcion, imageQuality: 90);
-    if (picked == null || !mounted) return;
+    if (!mounted) return;
+    if (resultado.error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(resultado.error!),
+        backgroundColor: StyleMeTheme.error,
+      ));
+    }
+    final foto = resultado.archivos.firstOrNull;
+    if (foto == null) return;
 
     setState(() => _subiendoAvatar = true);
-    final ok = await context.read<AuthController>().subirAvatar(File(picked.path));
+    final ok = await context.read<AuthController>().subirAvatar(foto);
     if (!mounted) return;
     setState(() => _subiendoAvatar = false);
 
@@ -138,8 +71,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
   @override
   Widget build(BuildContext context) {
     final authCtrl = context.watch<AuthController>();
-    final guardCtrl = context.watch<GuardarropaController>();
-    final histCtrl = context.watch<HistorialController>();
+    final totales = context.watch<TotalesController>();
     final usuario = authCtrl.usuario;
 
     return Scaffold(
@@ -149,7 +81,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.logout, color: StyleMeTheme.error),
-            onPressed: () => _confirmarCerrarSesion(context, authCtrl),
+            onPressed: () => _confirmarCerrarSesion(context),
             tooltip: 'Cerrar sesión',
           ),
         ],
@@ -160,7 +92,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
               : _buildSinUsuario(context, authCtrl))
           : RefreshIndicator(
               color: _naranja,
-              onRefresh: () => authCtrl.refrescarPerfil(),
+              onRefresh: _refrescar,
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(20),
@@ -275,24 +207,18 @@ class _PerfilScreenState extends State<PerfilScreen> {
 
             const SizedBox(height: 16),
 
-            // Sección: Mi foto para Try-On
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 80),
-              child: _buildSeccionFoto(authCtrl),
-            ),
-
-            const SizedBox(height: 20),
-
             // Estadísticas
             FadeSlideIn(
               delay: const Duration(milliseconds: 140),
               child: Row(
                 children: [
-                  Expanded(child: _statCard('Prendas', '${guardCtrl.totalPrendas}', Icons.checkroom)),
+                  Expanded(child: _statCard('Prendas', _total(totales.prendas), Icons.checkroom, onTap: widget.abrirArmario)),
                   const SizedBox(width: 12),
-                  Expanded(child: _statCard('Outfits', '${usuario.totalOutfitsGenerados}', Icons.auto_awesome)),
+                  Expanded(child: _statCard('Outfits', _total(totales.outfits), Icons.auto_awesome,
+                      onTap: () => widget.abrirHistorial('all'))),
                   const SizedBox(width: 12),
-                  Expanded(child: _statCard('Guardados', '${_contarGuardados(histCtrl)}', Icons.bookmark)),
+                  Expanded(child: _statCard('Guardados', _total(totales.guardados), Icons.bookmark,
+                      onTap: () => widget.abrirHistorial('saved'))),
                 ],
               ),
             ),
@@ -307,15 +233,15 @@ class _PerfilScreenState extends State<PerfilScreen> {
                   _opcionCard(
                     'Mi armario',
                     Icons.checkroom_outlined,
-                    subtitulo: '${guardCtrl.totalPrendas} prendas',
-                    onTap: () {},
+                    subtitulo: '${_total(totales.prendas)} prendas',
+                    onTap: widget.abrirArmario,
                   ),
                   const SizedBox(height: 10),
                   _opcionCard(
                     'Historial de outfits',
                     Icons.history_outlined,
-                    subtitulo: '${histCtrl.total} outfits generados',
-                    onTap: () {},
+                    subtitulo: '${_total(totales.outfits)} outfits',
+                    onTap: () => widget.abrirHistorial('all'),
                   ),
                   const SizedBox(height: 10),
                   _opcionCard(
@@ -332,7 +258,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
 
             // Botón cerrar sesión
             GestureDetector(
-              onTap: () => _confirmarCerrarSesion(context, authCtrl),
+              onTap: () => _confirmarCerrarSesion(context),
               child: Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 14),
@@ -398,150 +324,10 @@ class _PerfilScreenState extends State<PerfilScreen> {
     );
   }
 
-  Widget _buildSeccionFoto(AuthController authCtrl) {
-    final fotoUrl = authCtrl.fotoPerfilUrlCompleta;
-    final tieneFoto = fotoUrl != null;
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: StyleMeTheme.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: tieneFoto
-              ? _naranja.withValues(alpha: 0.4)
-              : StyleMeTheme.primary.withValues(alpha: 0.15),
-        ),
-      ),
-      child: Row(
-        children: [
-          // Avatar circular con foto o placeholder
-          GestureDetector(
-            onTap: _subiendoFoto ? null : _seleccionarFoto,
-            child: Stack(
-              children: [
-                Container(
-                  width: 72,
-                  height: 72,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: tieneFoto ? _naranja : StyleMeTheme.primary.withValues(alpha: 0.3),
-                      width: tieneFoto ? 2.5 : 1.5,
-                    ),
-                    color: StyleMeTheme.surface,
-                  ),
-                  child: ClipOval(
-                    child: tieneFoto
-                        ? Image.network(
-                            fotoUrl,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Icon(
-                              Icons.person,
-                              color: StyleMeTheme.textSecondary,
-                              size: 36,
-                            ),
-                          )
-                        : const Icon(
-                            Icons.person,
-                            color: StyleMeTheme.textSecondary,
-                            size: 36,
-                          ),
-                  ),
-                ),
-                // Indicador de carga sobre el avatar
-                if (_subiendoFoto)
-                  Positioned.fill(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.6),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Center(
-                        child: SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(_naranja),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-
-          const SizedBox(width: 14),
-
-          // Texto y botón
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Mi foto para Try-On',
-                  style: GoogleFonts.poppins(
-                    color: StyleMeTheme.textPrimary,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  tieneFoto
-                      ? 'Usada para el virtual try-on'
-                      : 'Necesaria para el virtual try-on',
-                  style: GoogleFonts.poppins(
-                    color: StyleMeTheme.textSecondary,
-                    fontSize: 11,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                GestureDetector(
-                  onTap: _subiendoFoto ? null : _seleccionarFoto,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: _subiendoFoto
-                          ? _naranja.withValues(alpha: 0.4)
-                          : _naranja,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          tieneFoto ? Icons.edit : Icons.add_a_photo,
-                          color: Colors.white,
-                          size: 14,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          tieneFoto ? 'Cambiar foto' : 'Agregar mi foto',
-                          style: GoogleFonts.poppins(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _statCard(String label, String valor, IconData icono) {
+  Widget _statCard(String label, String valor, IconData icono, {VoidCallback? onTap}) {
     return GlassCard(
       radius: 14,
+      onTap: onTap,
       padding: const EdgeInsets.symmetric(vertical: 16),
       child: Column(
         children: [
@@ -590,11 +376,10 @@ class _PerfilScreenState extends State<PerfilScreen> {
     );
   }
 
-  int _contarGuardados(HistorialController ctrl) {
-    return ctrl.outfits.where((o) => o.esSaved || o.esLiked).length;
-  }
+  // "–" mientras no haya cargado nunca.
+  String _total(int? valor) => valor?.toString() ?? '–';
 
-  void _confirmarCerrarSesion(BuildContext context, AuthController authCtrl) {
+  void _confirmarCerrarSesion(BuildContext context) {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
@@ -606,8 +391,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
           TextButton(
             onPressed: () async {
               Navigator.pop(context);
-              await authCtrl.cerrarSesion();
-              if (context.mounted) Navigator.pushReplacementNamed(context, AppRoutes.login);
+              await cerrarSesion();
             },
             child: Text('Cerrar sesión', style: GoogleFonts.poppins(color: StyleMeTheme.error, fontWeight: FontWeight.w600)),
           ),

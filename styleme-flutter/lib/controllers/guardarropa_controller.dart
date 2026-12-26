@@ -42,6 +42,11 @@ class ResultadoEliminacion {
 class GuardarropaController extends ChangeNotifier with RecargaInteligente {
   final ApiService _api = ApiService();
 
+  // Se llama cuando cambia la cantidad de prendas, outfits o guardados.
+  final VoidCallback alCambiarTotales;
+
+  GuardarropaController({required this.alCambiarTotales});
+
   // Máximo que acepta el backend por página.
   static const int _limite = 50;
 
@@ -265,6 +270,7 @@ class GuardarropaController extends ChangeNotifier with RecargaInteligente {
         final nuevaPrenda = PrendaModel.fromJson(data['prenda']);
         _prendas.insert(0, nuevaPrenda);
         _totalPrendas++;
+        alCambiarTotales();
         _conteoPorTipo[nuevaPrenda.tipo] = conteoDeTipo(nuevaPrenda.tipo) + 1;
         if (notificar) {
           _estado = GuardarropaEstado.listo;
@@ -331,6 +337,7 @@ class GuardarropaController extends ChangeNotifier with RecargaInteligente {
       await _api.delete(ApiConfig.eliminarPrenda(prendaId));
       _quitarLocal(prendaId);
       notifyListeners();
+      alCambiarTotales();
       return true;
     } catch (_) {
       return false;
@@ -367,6 +374,7 @@ class GuardarropaController extends ChangeNotifier with RecargaInteligente {
       }
     }
 
+    if (eliminadas.isNotEmpty) alCambiarTotales();
     return ResultadoEliminacion(
       eliminadas: eliminadas,
       fallidas: fallidas,

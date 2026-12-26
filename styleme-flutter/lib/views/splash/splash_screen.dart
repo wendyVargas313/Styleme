@@ -1,4 +1,5 @@
 // StyleMe - Splash Screen con animación
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
@@ -18,6 +19,7 @@ class _SplashScreenState extends State<SplashScreen>
   late AnimationController _ctrl;
   late Animation<double> _fadeAnim;
   late Animation<double> _scaleAnim;
+  Timer? _temporizador;
 
   @override
   void initState() {
@@ -34,16 +36,15 @@ class _SplashScreenState extends State<SplashScreen>
     );
 
     _ctrl.forward();
-    _inicializar();
+    // Se cancela en dispose para no dejar el temporizador vivo.
+    _temporizador = Timer(const Duration(milliseconds: 2500), _inicializar);
   }
 
   Future<void> _inicializar() async {
-    await Future.delayed(const Duration(milliseconds: 2500));
-    if (!mounted) return;
-
     final authCtrl = context.read<AuthController>();
     await authCtrl.verificarSesion();
 
+    // Con un 401 el cierre de sesión global ya llevó al login.
     if (!mounted) return;
     if (authCtrl.estaAutenticado) {
       Navigator.pushReplacementNamed(context, AppRoutes.home);
@@ -54,6 +55,7 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   void dispose() {
+    _temporizador?.cancel();
     _ctrl.dispose();
     super.dispose();
   }

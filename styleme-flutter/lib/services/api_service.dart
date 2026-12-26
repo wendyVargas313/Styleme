@@ -18,19 +18,55 @@ class ApiService {
       headers: {'Content-Type': 'application/json'},
     ));
 
-    // Interceptor para agregar el JWT token automáticamente
-    _dio.interceptors.add(InterceptorsWrapper(
-      onRequest: (options, handler) async {
-        final token = await StorageService().getToken();
-        if (token != null && token.isNotEmpty) {
-          options.headers['Authorization'] = 'Bearer $token';
-        }
-        return handler.next(options);
-      },
-      onError: (error, handler) {
-        return handler.next(error);
-      },
-    ));
+    _dio.interceptors.add(interceptorSesion());
+  }
+
+  // Cierra la sesión y lleva al login; la asigna main.dart.
+  Future<void> Function()? alExpirarSesion;
+
+  // Aquí un 401 significa otra cosa (credenciales incorrectas) o no hay sesión.
+  static const _rutasSinSesion = {
+    ApiConfig.login,
+    ApiConfig.registro,
+    ApiConfig.invitadoProbar,
+  };
+
+  String? _tokenExpirado;
+  Future<void>? _cierre;
+
+  // Agrega el JWT a cada petición y maneja su vencimiento. Lo comparten
+  // todos los clientes Dio de la app.
+  Interceptor interceptorSesion() => InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          final token = await StorageService().getToken();
+          if (token != null && token.isNotEmpty) {
+            options.headers['Authorization'] = 'Bearer $token';
+          }
+          return handler.next(options);
+        },
+        onError: (error, handler) async {
+          if (error.response?.statusCode == 401) {
+            await _revisarSesion(error.requestOptions);
+          }
+          return handler.next(error);
+        },
+      );
+
+  // Cierra la sesión una sola vez, y solo si el token rechazado es el
+  // vigente: un 401 tardío de una sesión anterior se ignora.
+  Future<void> _revisarSesion(RequestOptions peticion) async {
+    if (_rutasSinSesion.contains(peticion.path)) return;
+    final cabecera = peticion.headers['Authorization'];
+    if (cabecera == null) return;
+
+    final vigente = await StorageService().getToken();
+    if (cabecera == 'Bearer $vigente' && cabecera != _tokenExpirado) {
+      _tokenExpirado = cabecera as String;
+      _cierre = alExpirarSesion?.call();
+    }
+    // Las demás esperan el mismo cierre, para que su pantalla ya no exista
+    // cuando reciban el error.
+    if (cabecera == _tokenExpirado) await _cierre;
   }
 
   // ── GET ───────────────────────────────────────────────
@@ -42,11 +78,17 @@ class ApiService {
   }
 
   // ── POST ──────────────────────────────────────────────
+  // receiveTimeout es opcional, igual que en postFormData.
   Future<Response> post(
     String url, {
     dynamic data,
+    Duration? receiveTimeout,
   }) async {
-    return await _dio.post(url, data: data);
+    return await _dio.post(
+      url,
+      data: data,
+      options: receiveTimeout == null ? null : Options(receiveTimeout: receiveTimeout),
+    );
   }
 
   // ── POST Multipart (para subir imágenes) ──────────────
@@ -55,13 +97,19 @@ class ApiService {
   Future<Response> postFormData(
     String url,
     FormData formData, {
+    Duration? sendTimeout,
     Duration? receiveTimeout,
+    ProgressCallback? onSendProgress,
+    CancelToken? cancelToken,
   }) async {
     return await _dio.post(
       url,
       data: formData,
+      onSendProgress: onSendProgress,
+      cancelToken: cancelToken,
       options: Options(
         contentType: 'multipart/form-data',
+        sendTimeout: sendTimeout,
         receiveTimeout: receiveTimeout,
       ),
     );

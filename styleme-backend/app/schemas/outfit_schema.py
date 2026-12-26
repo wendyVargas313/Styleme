@@ -1,5 +1,5 @@
 # StyleMe - Schemas Pydantic para Outfit y Recomendaciones
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
 
 from app.models.momento import MOMENTOS_VALIDOS, normalizar_momento
@@ -13,7 +13,8 @@ class RecomendarOutfitRequest(BaseModel):
     )
     top_k: int = Field(3, ge=1, le=5, description="Número de recomendaciones")
 
-    @validator("momento")
+    @field_validator("momento")
+    @classmethod
     def validar_momento(cls, v):
         if v is None:
             return v

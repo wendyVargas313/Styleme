@@ -1,5 +1,7 @@
 # app/controllers/virtual_tryon_controller.py
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Depends
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
@@ -8,7 +10,43 @@ from app.schemas.virtual_tryon_schema import (
     VirtualTryOnRequest,
     VirtualTryOnResponse,
 )
+from app.ml.ml_agent import ml_agent
+from app.models.espacio_prenda import DESCONOCIDO, categoria_tryon, espacio_de
+from app.models.tipo_prenda import etiqueta_tipo
+from app.services.imagen_service import normalizar_orientacion
 from app.services.virtual_tryon_service import VirtualTryOnService
+
+logger = logging.getLogger(__name__)
+
+
+async def validar_prenda_de_vestir(prenda_bytes: bytes) -> None:
+    """
+    Lanza 400 si la foto no es de una prenda de vestir: CatVTON no admite
+    calzado ni accesorios. El tipo lo detecta YOLO, porque en la pantalla de
+    Try-on el usuario sube una foto suelta.
+    """
+    try:
+        deteccion = await ml_agent.procesar_imagen(
+            normalizar_orientacion(prenda_bytes), clasificar_color=False
+        )
+    except Exception as e:
+        logger.warning(f"Try-on: no se pudo leer la foto de la prenda: {type(e).__name__}")
+        raise HTTPException(status_code=400, detail="No se pudo leer la foto de la prenda. Prueba con otra.")
+
+    tipo = deteccion.get("tipo")
+    if categoria_tryon(tipo):
+        return
+    if espacio_de(tipo) == DESCONOCIDO:
+        detail = (
+            "No reconocimos una prenda de vestir en la foto. Prueba con otra "
+            "donde se vea completa, sobre un fondo liso."
+        )
+    else:
+        detail = (
+            f"La foto parece ser de {etiqueta_tipo(tipo).lower()}. El probador virtual solo "
+            "funciona con prendas de vestir: camisas, abrigos, pantalones, faldas o vestidos."
+        )
+    raise HTTPException(status_code=400, detail=detail)
 
 
 async def generar_tryon_multipart(

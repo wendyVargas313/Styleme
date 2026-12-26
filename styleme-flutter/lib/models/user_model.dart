@@ -49,10 +49,6 @@ class UserModel {
   // Obtiene la inicial del nombre para el avatar
   String get inicial => nombre.isNotEmpty ? nombre[0].toUpperCase() : 'S';
 
-  // URL completa de la foto de perfil (con baseUrl)
-  String? fotoPerfilUrlCompleta(String baseUrl) =>
-      fotoPerfilUrl != null ? '$baseUrl$fotoPerfilUrl' : null;
-
   // URL completa del avatar (con baseUrl)
   String? fotoAvatarUrlCompleta(String baseUrl) =>
       fotoAvatarUrl != null ? '$baseUrl$fotoAvatarUrl' : null;
